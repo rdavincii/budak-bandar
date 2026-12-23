@@ -110,7 +110,7 @@ export class Sound {
     s.start(t, Math.random() * 1.5, dur + 0.02);
   }
 
-  play(n: 'step' | 'jump' | 'ollie' | 'land' | 'trick' | 'grind' | 'bail' | 'coin' | 'ui' | 'back' | 'buy' | 'deny' | 'eat' | 'shutter' | 'horn' | 'beep' | 'go' | 'win' | 'check' | 'bump' | 'boost' | 'bell' | 'train' | 'brush' | 'kick' | 'splash' | 'chute' | 'clap' | 'pour' | 'miss' | 'wow', k = 1) {
+  play(n: 'step' | 'jump' | 'ollie' | 'land' | 'trick' | 'grind' | 'bail' | 'coin' | 'ui' | 'back' | 'buy' | 'deny' | 'eat' | 'shutter' | 'horn' | 'beep' | 'go' | 'win' | 'check' | 'bump' | 'boost' | 'bell' | 'train' | 'brush' | 'kick' | 'splash' | 'chute' | 'clap' | 'pour' | 'miss' | 'wow' | 'door' | 'thunder' | 'sizzle' | 'dart' | 'pop' | 'whoosh', k = 1) {
     if (!this.ac || !this.sfx) return;
     const v = 0.94 + Math.random() * 0.12;
     switch (n) {
@@ -144,6 +144,12 @@ export class Sound {
       case 'pour': return this.burst(1900 * v, 0.16, 0.05);
       case 'miss': return this.tone(150, 110, 0.12, 0.12, 'square');
       case 'wow': return this.tone(440, 880, 0.22, 0.1, 'triangle'), this.tone(660, 1320, 0.26, 0.08, 'triangle', 0.06);
+      case 'door': return this.burst(190, 0.14, 0.7, 'lowpass'), this.burst(900, 0.04, 0.25, 'bandpass', 0.02);
+      case 'thunder': return this.burst(120, 2.6, 0.9 * k, 'lowpass', 0.5), this.burst(240, 1.1, 0.5 * k, 'lowpass', 0.75), this.burst(90, 1.8, 0.7 * k, 'lowpass', 1.5);
+      case 'sizzle': return this.burst(5200 * v, 0.5, 0.12, 'highpass'), this.burst(2600, 0.3, 0.08);
+      case 'dart': return this.burst(2400, 0.05, 0.2, 'highpass');
+      case 'pop': return this.burst(1100 * v, 0.06, 0.7, 'lowpass'), this.tone(520 * v, 180, 0.07, 0.25, 'triangle');
+      case 'whoosh': return this.burst(700, 0.35, 0.3 * k), this.burst(1600, 0.25, 0.12 * k, 'bandpass', 0.05);
       case 'train': return this.tone(659, 659, 0.35, 0.12, 'triangle'), this.tone(523, 523, 0.5, 0.12, 'triangle', 0.3);
     }
   }

@@ -1,8 +1,8 @@
 import type { SaveData } from '../core/save';
 import { Rng } from '../core/util';
 
-/** Three small jobs a day and a login bonus that grows over a week. */
-export type JobId = 'move' | 'eat' | 'chat' | 'photo' | 'trick' | 'race' | 'lap' | 'jam' | 'rail' | 'air' | 'batik' | 'busk' | 'tawar' | 'raga' | 'tarik' | 'perahu' | 'terjun';
+/** Three small tasks a day and a login bonus that grows over a week. */
+export type JobId = 'move' | 'eat' | 'chat' | 'photo' | 'trick' | 'race' | 'lap' | 'jam' | 'rail' | 'air' | 'batik' | 'busk' | 'tawar' | 'raga' | 'tarik' | 'perahu' | 'terjun' | 'botani' | 'tangga' | 'roket' | 'akuarium' | 'muzium' | 'pasar' | 'damak' | 'kerja' | 'kelab' | 'naik' | 'sprint';
 export interface Job { id: JobId; title: string; n: number; rm: number; unit?: string }
 const POOL: Job[] = [
   { id: 'move', title: 'Walk, skate or cycle 1.5 km', n: 1500, rm: 8, unit: ' m' },
@@ -22,6 +22,17 @@ const POOL: Job[] = [
   { id: 'tarik', title: 'Pull five glasses of teh tarik', n: 5, rm: 7 },
   { id: 'perahu', title: 'Fish out 14 bottles', n: 14, rm: 8 },
   { id: 'terjun', title: 'Jump off Menara KL', n: 1, rm: 10 },
+  { id: 'kerja', title: 'Work a part-time shift', n: 1, rm: 8 },
+  { id: 'sprint', title: 'Run 800 metres', n: 800, rm: 8, unit: ' m' },
+  { id: 'kelab', title: 'Finish a club session', n: 1, rm: 9 },
+  { id: 'naik', title: 'Order a ride', n: 1, rm: 5 },
+  { id: 'tangga', title: 'Climb Batu Caves', n: 1, rm: 9 },
+  { id: 'roket', title: 'Launch three water rockets', n: 3, rm: 7 },
+  { id: 'akuarium', title: 'Spot ten sea animals', n: 10, rm: 7 },
+  { id: 'muzium', title: 'Answer five museum questions', n: 5, rm: 7 },
+  { id: 'botani', title: 'Finish a plant hunt', n: 1, rm: 8 },
+  { id: 'pasar', title: 'Finish a market shopping list', n: 1, rm: 7 },
+  { id: 'damak', title: 'Score 12 at balloon darts', n: 12, rm: 7 },
 ];
 export const BONUS = [5, 5, 8, 8, 10, 10, 25];
 export interface Day { key: string; jobs: JobId[]; n: Partial<Record<JobId, number>>; paid: JobId[]; streak: number }
@@ -35,7 +46,7 @@ export function openDay(s: SaveData, now = new Date()): number {
   if (s.day.key === key) return 0;
   const before = new Date(now);
   before.setDate(before.getDate() - 1);
-  const streak = s.day.key === dayKey(before) ? (s.day.streak % 7) + 1 : 1, r = new Rng(Number(key.replaceAll('-', ''))), left = [...POOL], jobs: JobId[] = [];
+  const streak = s.day.key === dayKey(before) ? (s.day.streak % 7) + 1 : 1, r = new Rng(Number(key.replaceAll('-', ''))), left = POOL.filter((j) => j.id !== 'kelab' || Object.keys(s.clubs).length), jobs: JobId[] = [];
   while (jobs.length < 3) jobs.push(left.splice(r.int(0, left.length - 1), 1)[0].id);
   s.day = { key, jobs, n: {}, paid: [], streak };
   return BONUS[streak - 1];

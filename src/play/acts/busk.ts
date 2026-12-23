@@ -59,7 +59,7 @@ export class Busk extends Act {
       g.add(s);
     }
     k.player.human.chest.add(g);
-    this.pal = new Humanoid({ top: 'melayu', head: 'songkok', low: 'jeans', board: 'maple', kart: 'red' }, 0xa9744f);
+    this.pal = new Humanoid({ top: 'melayu', head: 'songkok', low: 'jeans', shoe: 'putih', board: 'maple', bike: 'sewa', kart: 'red' }, 0xa9744f);
     const d = gear(k, 'kompang');
     d.position.set(0.1, 1.17, 0.25);
     d.rotation.y = -0.35;

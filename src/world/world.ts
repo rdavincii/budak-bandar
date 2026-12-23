@@ -8,10 +8,17 @@ import { Geo } from './geo';
 import { Anim, Build, hillH, LANDMARK_BUILDERS, TRX_ROOF } from './landmarks';
 import { baseGround, BLOCKS, KERB, ROUTE_START, Spot, SPOTS } from './layout';
 import { Chunk, Mats } from './mats';
+import { stands } from './places';
 import { Sky } from './sky';
+import { skyU } from './surface';
 import { buildTrack, Track } from './track';
 import { Fleet, glossGeo, pieces } from './solid';
-import { Traffic } from './traffic';
+import { icon } from '../ui/icons';
+import { rushHour, Traffic } from './traffic';
+import { brolly } from './brolly';
+import { Festive, seasonNow } from './festive';
+import { Rain } from './weather';
+import { HOLD, type Humanoid } from '../play/humanoid';
 import { Train } from './train';
 
 export interface Quality {
@@ -24,15 +31,17 @@ export interface Quality {
   view: number;
 }
 export const QUALITY: Record<Quality['name'], Quality> = {
-  low: { name: 'low', pixels: 1, shadow: 0, range: 40, npcs: 32, cars: 12, view: 260 },
-  medium: { name: 'medium', pixels: 1.5, shadow: 1024, range: 42, npcs: 52, cars: 20, view: 390 },
-  high: { name: 'high', pixels: 2, shadow: 2048, range: 60, npcs: 70, cars: 28, view: 640 },
+  low: { name: 'low', pixels: 1, shadow: 0, range: 40, npcs: 32, cars: 38, view: 260 },
+  medium: { name: 'medium', pixels: 1.5, shadow: 1024, range: 42, npcs: 52, cars: 66, view: 390 },
+  high: { name: 'high', pixels: 2, shadow: 2048, range: 60, npcs: 70, cars: 100, view: 640 },
 };
-const TALL = new Set(['klcc', 'm118', 'trx', 'kltower', 'bts']);
-export const SPOT_COLORS: Record<Spot['kind'], string> = { food: '#f08a24', shop: '#d6336c', skate: '#ffc61a', kart: '#e2383f', carfree: '#12a566', rail: '#1c6dd0', bike: '#14a3b8', batik: '#7048e8', busk: '#7048e8', tawar: '#7048e8', scoot: '#a11bd1', raga: '#0b7a4b', terjun: '#0d3b9e', perahu: '#3a9bdc', tarik: '#8a4b14' };
+const TALL = new Set(['klcc', 'm118', 'trx', 'kltower', 'bts', 'batu']);
+export const SPOT_COLORS: Record<Spot['kind'], string> = { food: '#f08a24', shop: '#d6336c', skate: '#ffc61a', kart: '#e2383f', carfree: '#12a566', rail: '#1c6dd0', bike: '#14a3b8', batik: '#7048e8', busk: '#7048e8', tawar: '#7048e8', scoot: '#a11bd1', raga: '#0b7a4b', terjun: '#0d3b9e', perahu: '#3a9bdc', tarik: '#8a4b14',
+  club: '#e8590c', work: '#0f9a3f', home: '#1f8a7c', mart: '#f26522', rest: '#2f86c8', tangga: '#b8860b', roket: '#ff7f11', akuarium: '#0d7fc4', muzium: '#7a4b2a', botani: '#3f8a3a', pasar: '#2f9e63', damak: '#d6336c' };
 
 /** What the action button shows at each kind of place. */
-export const SPOT_ICONS: Record<Spot['kind'], string> = { food: 'mug', shop: 'shirt', skate: 'skate', kart: 'kart', carfree: 'run', rail: 'train', bike: 'bike', scoot: 'scoot', batik: 'brush', busk: 'note', tawar: 'bag', raga: 'sepak', terjun: 'chute', perahu: 'drop', tarik: 'mug' };
+export const SPOT_ICONS: Record<Spot['kind'], string> = { food: 'mug', shop: 'shirt', skate: 'skate', kart: 'kart', carfree: 'run', rail: 'train', bike: 'bike', scoot: 'scoot', batik: 'brush', busk: 'note', tawar: 'bag', raga: 'sepak', terjun: 'chute', perahu: 'drop', tarik: 'mug',
+  club: 'trophy', work: 'work', home: 'home', mart: 'cart', rest: 'dome', tangga: 'steps', roket: 'rocket', akuarium: 'fish', muzium: 'museum', botani: 'leaf', pasar: 'list', damak: 'dart' };
 
 interface ChunkInfo { meshes: THREE.Mesh[]; cx: number; cz: number; r: number; tall: boolean }
 
@@ -46,7 +55,22 @@ export class World {
   traffic!: Traffic;
   crowd!: Crowd;
   train!: Train;
+  readonly rain: Rain;
+  /** The festival on the real calendar today, if any. */
+  festive: Festive | null = null;
+  get season() {
+    return this.festive?.season ?? null;
+  }
+  /** How wet the roads are, 0 to 1. */
+  get wet() {
+    return this.rain.wet;
+  }
+  /** Smallest share of traffic wanted by whatever is going on. */
+  jam = 0;
+  private brolly: THREE.Object3D | null = null;
   private chunks: ChunkInfo[] = [];
+  /** Everything above ground, put away while he is in the museum or under the sea. */
+  private city: THREE.Object3D[] = [];
   private coinMesh!: THREE.InstancedMesh;
   private markers: { spot: Spot; sprite: THREE.Sprite; ring: THREE.Mesh }[] = [];
   readonly beam: THREE.Mesh;
@@ -56,6 +80,7 @@ export class World {
   constructor(readonly scene: THREE.Scene, public q: Quality) {
     this.sky = new Sky(scene);
     this.setShadow(q);
+    this.rain = new Rain(scene, q.name === 'low' ? 420 : q.name === 'medium' ? 800 : 1400);
     const g = new THREE.CylinderGeometry(1.4, 1.4, 60, 16, 1, true);
     g.translate(0, 30, 0);
     this.beam = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0xffc61a, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false, fog: false }));
@@ -80,7 +105,7 @@ export class World {
   /** Builds block by block, yielding so the loading bar can move. */
   async build(progress: (p: number) => void) {
     const { scene, mats } = this;
-    const k: Build = { col: this.col, rng: new Rng(2024), root: new THREE.Group(), anims: this.anims, parked: [] };
+    const k: Build = { col: this.col, rng: new Rng(2024), root: new THREE.Group(), anims: this.anims, parked: [], mats };
     scene.add(k.root);
     const slab = new Geo();
     slab.metric = true;
@@ -88,6 +113,7 @@ export class World {
     const ground = new THREE.Mesh(slab.build(), mats.solid);
     ground.receiveShadow = true;
     scene.add(ground);
+    this.city.push(ground, k.root);
 
     const chunks = BLOCKS.map(() => new Chunk());
     let done = 0;
@@ -103,6 +129,7 @@ export class World {
       else if (b.kind === 'condo') condos(b, ch, k);
       else if (b.kind === 'kart') buildTrack(b, ch, k, this.track);
       else LANDMARK_BUILDERS[b.kind]?.(b, ch, k);
+      stands(b, ch, k);
       streetSide(b, ch, k);
       for (const s of SPOTS) if (s.kind === 'scoot' && s.x > b.x0 && s.x < b.x1 && s.z > b.z0 && s.z < b.z1) scooters(ch, k, s.x - Math.sin(s.a!) * 1.9, s.z - Math.cos(s.a!) * 1.9, s.a!);
       if (b.id % 2) await tick();
@@ -110,6 +137,7 @@ export class World {
     }
     roads(chunks, k);
     const group = new THREE.Group();
+    this.city.push(group);
     group.matrixAutoUpdate = false;
     scene.add(group);
     for (const b of BLOCKS) {
@@ -127,10 +155,16 @@ export class World {
     await tick();
 
     this.traffic = new Traffic(scene, this.q.cars, mats.gloss, mats.glow, k.parked!);
-    this.crowd = new Crowd(scene, this.q.npcs, mats.solid, [
+    this.crowd = new Crowd(scene, this.q.npcs + 28, mats.solid, [
       { x: 100, z: 97.4, a: 0 }, { x: -132, z: -261.8, a: 0 }, { x: 6, z: 66.8, a: Math.PI }, { x: -233.2, z: 178, a: -Math.PI / 2 },
       { x: -340, z: 215.4, a: 0 }, { x: 236, z: -199.6, a: 0 }, { x: -245.4, z: 203, a: Math.PI / 2 }, { x: 302.5, z: 249.6, a: Math.PI },
+      // Club captains, job bosses and guides
+      { x: 197.6, z: -132.4, a: 0, kind: 'atlet' }, { x: -311.6, z: 14.4, a: Math.PI / 2, kind: 'uncle' }, { x: 6.2, z: -131.3, a: 0.2, kind: 'abang' }, { x: 153.6, z: 102.4, a: 0, kind: 'kakak' }, { x: 120, z: -106.4, a: Math.PI, kind: 'abang' },
+      { x: 28.6, z: -11.2, a: 0, kind: 'abang' }, { x: -88, z: -253.9, a: 0, kind: 'uncle' }, { x: -313.2, z: 46.6, a: Math.PI / 2, kind: 'kakak' }, { x: -243, z: -265.6, a: 0, kind: 'makcik' }, { x: -252, z: -265.6, a: 0, kind: 'makcik' }, { x: -226.4, z: -263.6, a: 0.2, kind: 'uncle' },
+      { x: -362.6, z: -276, a: 0.3, kind: 'uncle' }, { x: 236.4, z: -101.6, a: Math.PI, kind: 'kakak' }, { x: -4.6, z: 283.6, a: Math.PI, kind: 'uncle' }, { x: 170.2, z: -210.6, a: Math.PI / 2, kind: 'kakak' }, { x: -346.4, z: 335.6, a: 0.4, kind: 'makcik' },
       { x: -312.9, z: 188, a: -Math.PI / 2 }, { x: -320.9, z: 184, a: Math.PI / 2 }, { x: -384.2, z: 205.2, a: 0 }, { x: -113, z: -14.2, a: 0 }, { x: -371.4, z: 283.9, a: Math.PI },
+      // Sellers at every other stall of the pasar malam
+      ...Array.from({ length: 11 }, (_, i) => ({ x: -240 + (i % 2 ? 6.6 : -6.6), z: -98 + i * 7.6 + (i % 2 ? 2 : 0), a: i % 2 ? -Math.PI / 2 : Math.PI / 2, late: true })).filter((v) => Math.abs(v.z + 72) > 4.6 && Math.abs(v.z + 48) > 4),
     ]);
     const moor = scene.getObjectByName('moored')!, tints = [0xffffff, 0xffc2d6, 0xbfe3ff];
     (moor.userData.at as number[][]).forEach(([x, z, a], i) => {
@@ -142,6 +176,8 @@ export class World {
       this.anims.push((t) => (m.position.y = -0.14 + Math.sin(t * 1.5 + i * 2) * 0.022));
     });
     this.train = new Train(scene, mats.gloss);
+    const season = seasonNow();
+    if (season) this.festive = new Festive(scene, mats, this.col, season);
     await tick();
     this.makeCoins(k.rng);
     this.makeMarkers();
@@ -251,21 +287,53 @@ export class World {
     this.scene.add(this.eventArch);
   }
 
+  private grey = new THREE.Color();
+  /** Clouds over: dimmer sun, closer fog, and an umbrella if he packed one. */
+  /** Inside one of the halls below the map. */
+  hall = false;
+  private weather(dt: number, cam: THREE.PerspectiveCamera, o: { indoors: boolean; cover: boolean; boy: { human: Humanoid; pace: number } | null }) {
+    const r = this.rain, S = this.sky, k = o.indoors ? 0 : r.on, day = 1 - S.night;
+    r.update(dt, S.clock, cam, o.indoors, S.night, innerHeight * this.q.pixels);
+    S.fog.near = 140 - 105 * k;
+    S.fog.far = 760 - 400 * k;
+    if (k) {
+      this.grey.setHex(0x8b99a6).multiplyScalar(0.18 + 0.82 * day);
+      skyU.hor.value.lerp(this.grey, 0.82 * k);
+      this.grey.setHex(0x5f6e7d).multiplyScalar(0.16 + 0.84 * day);
+      skyU.top.value.lerp(this.grey, 0.82 * k);
+      skyU.sunC.value.multiplyScalar(1 - 0.85 * k);
+      S.fog.color.copy(skyU.hor.value);
+      S.sun.intensity *= 1 - 0.72 * k * day;
+      S.hemi.intensity *= 1 - 0.12 * k;
+      if (r.flash > 0) S.hemi.intensity += r.flash * r.flash * 3.5;
+    }
+    const up = !!o.boy && o.cover && k > 0.2 && o.boy.pace < 0.02;
+    if (up && !this.brolly) (this.brolly = new THREE.Mesh(glossGeo(brolly(false, 0xf2b40f)), this.mats.gloss)), (this.brolly.castShadow = true);
+    if (!this.brolly) return;
+    if (o.boy && this.brolly.parent !== o.boy.human.root) o.boy.human.root.add(this.brolly), this.brolly.position.set(HOLD.x, HOLD.y + HOLD.up, HOLD.z), (o.boy.human.brolly = this.brolly);
+    this.brolly.visible = up;
+  }
   private o = new THREE.Object3D();
   private zero = new THREE.Matrix4().makeScale(0, 0, 0);
-  update(dt: number, focus: THREE.Vector3, speed: number, cam: THREE.PerspectiveCamera, o: { collected: Set<number>; solidPlayer: boolean; carFree: boolean; markers: boolean; crowdOff?: boolean }) {
+  update(dt: number, focus: THREE.Vector3, speed: number, cam: THREE.PerspectiveCamera, o: { collected: Set<number>; solidPlayer: boolean; carFree: boolean; closed: boolean; markers: boolean; indoors: boolean; cover: boolean; boy: { human: Humanoid; pace: number } | null }) {
     this.t += dt;
     this.sky.update(dt, focus, cam.position, this.q.range);
+    this.weather(dt, cam, o);
     this.mats.setNight(this.sky.night);
     for (const a of this.anims) a(this.t, dt, this.sky.night);
     Fleet.aim(cam);
-    this.traffic.active = !o.carFree;
+    this.traffic.active = !o.carFree && !o.closed;
+    this.traffic.level = Math.min(1, Math.max(this.jam, rushHour(this.sky.day, this.sky.hour) + this.rain.on * 0.2));
+    this.crowd.dark = this.sky.night > 0.35;
+    this.crowd.rain = o.indoors ? 0 : this.rain.on;
+    this.festive?.update(this.t, this.sky.night);
     this.eventArch.visible = o.carFree;
     this.traffic.update(dt, focus, o.solidPlayer);
     this.crowd.update(dt, this.t, { x: focus.x, y: focus.y, z: focus.z, speed }, o.carFree);
     this.train.update(dt);
 
-    for (const c of this.chunks) {
+    for (const q of this.city) q.visible = !this.hall;
+    if (!this.hall) for (const c of this.chunks) {
       const d = Math.hypot(c.cx - cam.position.x, c.cz - cam.position.z) - c.r, near = d < this.q.view * 0.55, vis = d < this.q.view;
       for (const m of c.meshes) {
         const n = m.name, big = n === 'flat' || n === 'glass' || n === 'steel' || n === 'solid' || n === 'glow';
@@ -280,8 +348,9 @@ export class World {
       this.coinMesh.setMatrixAt(i, this.o.matrix);
     });
     this.coinMesh.instanceMatrix.needsUpdate = true;
+    const dark = this.sky.night > 0.35;
     for (const m of this.markers) {
-      const d = Math.hypot(m.spot.x - cam.position.x, m.spot.z - cam.position.z), on = o.markers && d < 150;
+      const d = Math.hypot(m.spot.x - cam.position.x, m.spot.z - cam.position.z), on = o.markers && d < 150 && (!m.spot.night || dark);
       m.sprite.visible = on;
       m.ring.visible = on && d < 60;
       const s = 1.5 + Math.max(0, d - 12) * 0.032;
@@ -292,6 +361,23 @@ export class World {
   }
 }
 
+/** Draws one of the menu icons on a canvas, centred. */
+function strokeIcon(g: CanvasRenderingContext2D, name: string) {
+  const src = icon(name), num = (t: string, k: string) => Number(new RegExp(`\\b${k}="([\\d.]+)"`).exec(t)?.[1] ?? 0);
+  g.save();
+  g.scale(2, 2);
+  g.translate(-12, -12);
+  g.lineWidth = 2.6;
+  for (const [t, tag] of src.matchAll(/<(path|circle|rect)[^>]*>/g)) {
+    if (tag === 'path') g.stroke(new Path2D(/ d="([^"]+)"/.exec(t)![1]));
+    else {
+      g.beginPath();
+      tag === 'circle' ? g.arc(num(t, 'cx'), num(t, 'cy'), num(t, 'r'), 0, TAU) : g.roundRect(num(t, 'x'), num(t, 'y'), num(t, 'width'), num(t, 'height'), num(t, 'rx'));
+      g.stroke();
+    }
+  }
+  g.restore();
+}
 export function drawIcon(g: CanvasRenderingContext2D, kind: Spot['kind']) {
   const L = (...p: number[]) => {
     g.beginPath();
@@ -402,5 +488,7 @@ export function drawIcon(g: CanvasRenderingContext2D, kind: Spot['kind']) {
       L(-13, 9, -5, -7, 8, -7, 13, 9);
       L(-5, -7, 0, 9, 8, -7);
       break;
+    default:
+      strokeIcon(g, SPOT_ICONS[kind]);
   }
 }

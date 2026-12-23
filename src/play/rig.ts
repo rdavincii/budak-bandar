@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { clamp } from '../core/util';
 
-export type Pose = 'move' | 'air' | 'skate' | 'crouch' | 'grind' | 'bike' | 'scoot' | 'kart' | 'bail' | 'cheer' | 'peace' | 'eat' | 'sit' | 'gitar' | 'kompang' | 'clap' | 'ready' | 'sepak' | 'lutut' | 'tanduk' | 'dive' | 'payung' | 'tarik' | 'kayuh';
+export type Pose = 'motor' | 'move' | 'air' | 'skate' | 'crouch' | 'grind' | 'bike' | 'scoot' | 'kart' | 'bail' | 'cheer' | 'peace' | 'eat' | 'sit' | 'gitar' | 'kompang' | 'clap' | 'ready' | 'sepak' | 'lutut' | 'tanduk' | 'dive' | 'payung' | 'tarik' | 'kayuh' | 'manual' | 'indy' | 'lelah' | 'masak' | 'hidang' | 'lambai' | 'naik' | 'lontar' | 'tidur';
 
 /** Joint channels, all in radians except the vertical hip offset. */
 export interface Rig {
@@ -48,8 +48,8 @@ export function poseRig(pose: Pose, t: number, phase: number, speed = 0, steer =
   let lam = 14;
   switch (pose) {
     case 'move': {
-      const run = clamp((speed - 2.5) / 4, 0, 1), mv = clamp(speed / 2, 0, 1);
-      const s = Math.sin(phase), c = Math.cos(phase), A = mv * (0.5 + run * 0.45), B = mv * (0.65 + run * 0.85);
+      const run = clamp((speed - 2.5) / 4, 0, 1), mv = clamp(speed / 2, 0, 1), fast = clamp((speed - 6.4) / 3.6, 0, 1);
+      const s = Math.sin(phase), c = Math.cos(phase), A = mv * (0.5 + run * 0.45 + fast * 0.2), B = mv * (0.65 + run * 0.85 + fast * 0.35);
       g.lLx = -s * A;
       g.lRx = s * A;
       g.sL = 0.06 + Math.max(0, c) * B;
@@ -57,7 +57,7 @@ export function poseRig(pose: Pose, t: number, phase: number, speed = 0, steer =
       g.aLx = s * A * 0.95;
       g.aRx = -s * A * 0.95;
       g.fL = g.fR = -0.2 - run * 1.25;
-      g.torsoX = run * 0.2;
+      g.torsoX = run * 0.2 + fast * 0.12;
       g.torsoY = -s * 0.12 * mv;
       g.hip = Math.abs(c) * (0.03 + run * 0.05) * mv - mv * 0.03 + (1 - mv) * Math.sin(t * 2) * 0.006;
       g.aLz += (1 - mv) * Math.sin(t * 2) * 0.02;
@@ -101,7 +101,12 @@ export function poseRig(pose: Pose, t: number, phase: number, speed = 0, steer =
     }
     case 'bike': {
       const s = Math.sin(phase), c = Math.cos(phase);
-      Object.assign(g, { hip: 0.12, torsoX: 0.62, headX: -0.45, aLx: -0.288, aRx: -0.288, aLz: 0.47, aRz: -0.47, fL: -1.644, fR: -1.644, roll: -steer * 0.3 });
+      // On a race bike he folds down onto the hoods.
+      if (k > 0.5) {
+        Object.assign(g, { hip: 0.12, torsoX: 0.95, headX: -0.74, roll: -steer * 0.3 });
+        reach(g, true, 0.205, 1.457, 0.37, 0.7, 1, 0.1);
+        reach(g, false, -0.205, 1.457, 0.37, 0.7, 1, 0.1);
+      } else Object.assign(g, { hip: 0.12, torsoX: 0.62, headX: -0.45, aLx: -0.288, aRx: -0.288, aLz: 0.47, aRz: -0.47, fL: -1.644, fR: -1.644, roll: -steer * 0.3 });
       g.lLx = -0.95 - s * 0.38;
       g.sL = 1.05 + c * 0.42;
       g.lRx = -0.95 + s * 0.38;
@@ -118,6 +123,13 @@ export function poseRig(pose: Pose, t: number, phase: number, speed = 0, steer =
       reach(g, true, x * C + z * S, y, 0.412 - x * S + z * C - g.hz, 0.75, 0.8, 0.2);
       reach(g, false, -x * C + z * S, y, 0.412 + x * S + z * C - g.hz, 0.75, 0.8, 0.2);
       lam = 18;
+      break;
+    }
+    // Astride a kapcai, knees out, leaning with it.
+    case 'motor': {
+      const b = Math.sin(t * 23) * 0.003 * clamp(speed / 6, 0, 1), f = clamp(speed / 14, 0, 1);
+      Object.assign(g, { hip: 0.02 + b, hz: -0.18, torsoX: 0.18 + f * 0.1, headX: -0.06 - f * 0.08, headY: steer * 0.3, aLx: -1.003 - f * 0.06, aRx: -1.003 - f * 0.06, aLz: 0.248, aRz: -0.248, fL: -0.412, fR: -0.412, lLx: -1.12, lRx: -1.12, lLz: 0.22, lRz: -0.22, sL: 1.32, sR: 1.32 });
+      lam = 16;
       break;
     }
     case 'kart':
@@ -211,6 +223,74 @@ export function poseRig(pose: Pose, t: number, phase: number, speed = 0, steer =
       lam = 20;
       break;
     }
+    // Weight over the tail, arms out for balance.
+    case 'manual': {
+      const w = Math.sin(t * 6.3) * 0.1, a = 0.62;
+      Object.assign(g, { yaw: -1.52, headY: 1.02, torsoY: 0.4, hip: -0.4 * (2 - Math.cos(a) - Math.cos(a * 0.12)) + 0.03, hz: -0.4 * (Math.sin(a) - Math.sin(a * 0.12)) - 0.03, lLz: 0.15, lRz: -0.15, lLx: -a, lRx: -a, sL: a * 1.12, sR: a * 1.12, torsoX: 0.3, aLz: 1.35 + w, aRz: -1.35 + w, aLx: -0.1, aRx: 0.1, fL: -0.25, fR: -0.25, roll: 0.2 + w * 0.3 });
+      lam = 12;
+      break;
+    }
+    // Knees up, back hand on the edge of the board.
+    case 'indy': {
+      const a = 1.5;
+      Object.assign(g, { yaw: -1.52, headY: 0.95, torsoY: 0.3, hip: -0.4 * (2 - Math.cos(a) - Math.cos(a * 0.12)), hz: -0.4 * (Math.sin(a) - Math.sin(a * 0.12)) - 0.03, lLz: 0.15, lRz: -0.15, lLx: -a, lRx: -a, sL: a * 1.12, sR: a * 1.12, torsoX: 0.95, aLz: 2.2, aLx: -0.2, aRx: -0.75, aRz: -0.1, fL: -0.3, fR: -0.12 });
+      lam = 22;
+      break;
+    }
+    // Out of breath: hands on knees.
+    case 'lelah': {
+      const b = Math.sin(t * 5.5);
+      Object.assign(g, { hip: -0.05, hz: -0.1, torsoX: 0.86 + b * 0.035, headX: -0.1 + b * 0.04, lLz: 0.1, lRz: -0.1, lLx: -0.4, lRx: -0.4, sL: 0.56, sR: 0.56 });
+      reach(g, true, 0.15, 0.97, 0.3, 0.9, 0.6, 0.3);
+      reach(g, false, -0.15, 0.97, 0.3, 0.9, 0.6, 0.3);
+      lam = 7;
+      break;
+    }
+    // Busy behind a counter: `steer` is where the right hand works, `k` how hard it presses.
+    case 'masak': {
+      const b = Math.sin(t * 7) * 0.02;
+      Object.assign(g, { torsoX: 0.16 + k * 0.08, headX: 0.34, headY: -steer * 0.3, torsoY: -steer * 0.25, lLz: 0.1, lRz: -0.1 });
+      reach(g, true, 0.24, 1.06, 0.36, 0.7, 0.9, 0.2);
+      reach(g, false, -0.16 + steer * 0.2, 1.1 - k * 0.09 + b, 0.44, 0.8, 0.8, 0.2);
+      lam = 16;
+      break;
+    }
+    // Carrying a tray at chest height, walking if there is speed.
+    case 'hidang': {
+      const mv = clamp(speed / 2, 0, 1), s = Math.sin(phase), c = Math.cos(phase);
+      Object.assign(g, { lLx: -s * 0.55 * mv, lRx: s * 0.55 * mv, sL: 0.06 + Math.max(0, c) * 0.8 * mv, sR: 0.06 + Math.max(0, -c) * 0.8 * mv, hip: Math.abs(c) * 0.03 * mv - mv * 0.03, headX: 0.06 });
+      reach(g, true, 0.19, 1.13, 0.33, 0.7);
+      reach(g, false, -0.19, 1.13, 0.33, 0.7);
+      lam = 22;
+      break;
+    }
+    // Waving people over; `k` holds the flyer out instead.
+    case 'lambai': {
+      const w = Math.sin(t * 9) * 0.35;
+      Object.assign(g, { torsoY: -0.1, headY: steer * 0.5, lLz: 0.07, lRz: -0.07, hip: Math.abs(Math.sin(t * 4.5)) * 0.015 });
+      if (k > 0.5) reach(g, false, -0.16 + steer * 0.18, 1.22, 0.48, 0.6);
+      else Object.assign(g, { aRx: -0.35, aRz: -2.35 + w * 0.4, fR: -0.5 + w * 0.6 });
+      reach(g, true, 0.17, 1.12, 0.26, 0.6);
+      lam = 14;
+      break;
+    }
+    // Climbing steps.
+    case 'naik': {
+      const s = Math.sin(phase), c = Math.cos(phase), mv = clamp(speed / 1.4, 0, 1), f = clamp(speed / 5, 0, 1);
+      Object.assign(g, { torsoX: 0.2 + f * 0.18, headX: -0.18, lLx: -0.32 - s * 0.62 * mv, lRx: -0.32 + s * 0.62 * mv, sL: 0.42 + Math.max(0, c) * 0.85 * mv, sR: 0.42 + Math.max(0, -c) * 0.85 * mv, aLx: s * 0.75 * mv, aRx: -s * 0.75 * mv, fL: -0.9 - f * 0.5, fR: -0.9 - f * 0.5, hip: -0.05 + Math.abs(c) * 0.045 * mv });
+      lam = 24;
+      break;
+    }
+    // Throwing a dart: `k` 0 drawn back, 1 released.
+    case 'lontar':
+      Object.assign(g, { torsoY: 0.45 - k * 0.5, headY: -0.35 + k * 0.4, lLz: 0.1, lRz: -0.1, lLx: -0.18, sL: 0.14, lRx: 0.14, sR: 0.1 });
+      reach(g, false, -0.2 + steer * 0.1, 1.5 - k * 0.05, 0.02 + k * 0.5, 0.9, 0.2, 0.2);
+      reach(g, true, 0.22, 1.1, 0.2, 0.6);
+      lam = 26;
+      break;
+    case 'tidur':
+      Object.assign(g, { hip: -0.62, pitch: -1.5, aLx: -0.3, aRx: -0.3, aLz: 0.3, aRz: -0.3, fL: -1.2, fR: -1.2, headX: 0.1 });
+      break;
     case 'sit':
       Object.assign(g, { hip: -0.36, lLx: -1.5, lRx: -1.5, sL: 1.45, sR: 1.45, aLx: -0.5, aRx: -0.5, fL: -0.5, fR: -0.5 });
       break;
@@ -218,7 +298,7 @@ export function poseRig(pose: Pose, t: number, phase: number, speed = 0, steer =
   return { g, lam };
 }
 /** How fast the stride or pedal angle turns. */
-export const stride = (pose: Pose, speed: number) => (pose === 'bike' ? speed * 1.05 : pose === 'kayuh' ? 1 + speed * 2.4 : pose === 'move' ? speed * (1.75 - clamp((speed - 2.5) / 4, 0, 1) * 0.55) : 0);
+export const stride = (pose: Pose, speed: number) => (pose === 'bike' ? speed * 1.05 : pose === 'kayuh' ? 1 + speed * 2.4 : pose === 'naik' ? 2.4 + speed * 2.1 : pose === 'move' || pose === 'hidang' ? speed * (1.75 - clamp((speed - 2.5) / 4, 0, 1) * 0.55) : 0);
 
 /* Skeleton: the same numbers as tools/models/people.mjs. */
 export const BONES = 11;

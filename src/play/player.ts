@@ -7,19 +7,30 @@ import { SCOOT } from './rig';
 import { boardGeo, makeBike, makeScooter } from './rides';
 import { find, type Wear } from './items';
 import { Trail } from './trail';
+import { glossGeo, pieces } from '../world/solid';
 
 export type Mode = 'walk' | 'skate' | 'bike' | 'scoot';
-interface Trick { name: string; pts: number; dur: number; roll: number; yaw: number; pitch: number }
-const TRICKS: Record<string, Trick> = {
-  none: { name: 'Kickflip', pts: 200, dur: 0.46, roll: 1, yaw: 0, pitch: 0 },
-  right: { name: 'Heelflip', pts: 220, dur: 0.46, roll: -1, yaw: 0, pitch: 0 },
-  left: { name: 'Pop Shove-it', pts: 150, dur: 0.4, roll: 0, yaw: 0.5, pitch: 0 },
-  down: { name: '360 Flip', pts: 450, dur: 0.6, roll: 1, yaw: 1, pitch: 0 },
-  up: { name: 'Impossible', pts: 300, dur: 0.54, roll: 0, yaw: 0, pitch: -1 },
+export interface Trick { name: string; pts: number; dur: number; roll: number; yaw: number; pitch: number; /** Level key that opens it. */ key?: string; grab?: boolean }
+/** Which way the trick button is dragged. A tap in the air grabs the board instead. */
+export type Flick = 'up' | 'down' | 'left' | 'right' | 'ul' | 'ur' | 'dl' | 'dr' | 'tap';
+export const TRICKS: Record<Flick, Trick> = {
+  up: { name: 'Kickflip', pts: 200, dur: 0.44, roll: 1, yaw: 0, pitch: 0 },
+  right: { name: 'Heelflip', pts: 220, dur: 0.44, roll: -1, yaw: 0, pitch: 0 },
+  left: { name: 'Pop Shove-it', pts: 150, dur: 0.38, roll: 0, yaw: 0.5, pitch: 0 },
+  down: { name: '360 Flip', pts: 450, dur: 0.58, roll: 1, yaw: 1, pitch: 0 },
+  ul: { name: 'Varial Kickflip', pts: 330, dur: 0.48, roll: 1, yaw: 0.5, pitch: 0, key: 'varial' },
+  ur: { name: 'Hardflip', pts: 380, dur: 0.5, roll: 1, yaw: -0.5, pitch: -0.12, key: 'hardflip' },
+  dl: { name: 'Impossible', pts: 420, dur: 0.52, roll: 0, yaw: 0, pitch: -1, key: 'impossible' },
+  dr: { name: 'Laser Flip', pts: 650, dur: 0.6, roll: -1, yaw: -1, pitch: 0, key: 'laser' },
+  tap: { name: 'Indy Grab', pts: 120, dur: 0.34, roll: 0, yaw: 0, pitch: 0, grab: true },
 };
-export interface Drive { x: number; y: number; jump: boolean; trick: boolean; rush?: boolean }
-/** Skate boost: how long a burst lasts, how long the legs need afterwards, and how much faster it goes. */
-export const RUSH = { on: 2.2, rest: 6, k: 1.52 };
+/** `jump` is the big button: a hop on wheels, one running step on foot. `hold` keeps it pressed. `rush` and `manual` last as long as they are held. */
+export interface Drive { x: number; y: number; jump: boolean; hold?: boolean; trick?: Flick | null; manual?: boolean; rush?: boolean }
+export const STILL: Drive = { x: 0, y: 0, jump: false };
+/** Skate boost: seconds to fill an empty tank, and how much faster it goes. */
+export const RUSH = { fill: 6, k: 1.52 };
+/** On foot: jogging speed with the stick alone, and the pace that stamina can keep up for ever. */
+export const RUN = { jog: 4.6, easy: 0.52 };
 const G = 16;
 const VERT = 0.8; // ramps steeper than this send you back down instead of over
 /** Combo multiplier shown and paid out. */
@@ -33,13 +44,21 @@ export class Player {
   vy = 0;
   grounded = true;
   mode: Mode = 'walk';
-  /** Set by the game: food boosts and tiredness. */
+  /** Set by the game: food boosts, tiredness, and what his level, training and gear give him. */
   power = 1;
   tired = false;
+  weak = false;
+  fit = { sprint: 7.8, stam: 100, thrift: 1, pedal: 1, flair: 1, tank: 2.4, wet: 0 };
+  /** Running effort 0 to 1, and what is left in his lungs. */
+  pace = 0;
+  stam = 100;
+  winded = false;
   readonly human: Humanoid;
   readonly board: THREE.Mesh;
   private bike: ReturnType<typeof makeBike>;
   private scooter: ReturnType<typeof makeScooter>;
+  /** Delivery kapcai: stands in for the e-skuter while he works. */
+  private moto: THREE.Group | null = null;
   readonly group = new THREE.Group();
   private trail: Trail;
   private tilt = new THREE.Group();
@@ -54,10 +73,15 @@ export class Player {
   private grindCd = 0;
   private grindSfx = 0;
   bailT = 0;
-  /** Skate boost: seconds of burst left, then seconds until the next one. */
-  rush = 0;
-  rest = 0;
-  private rushAsk = 0;
+  /** Skate boost: burning now, and seconds left in the tank. */
+  rush = false;
+  fuel = 2.4;
+  private rushLock = false;
+  private coast = 0;
+  /** Rolling on two wheels to keep a combo alive. */
+  manual = false;
+  private manualT = 0;
+  private bikeId = 'sewa';
   /** Above zero while airing a quarter pipe and for a moment after landing. */
   vert = 0;
   private spin = 0;
@@ -77,9 +101,12 @@ export class Player {
   onBank: (score: number, names: string[]) => void = () => {};
   onBail: () => void = () => {};
   onSfx: (n: 'step' | 'jump' | 'ollie' | 'land' | 'trick' | 'grind' | 'bail' | 'bump' | 'boost', k?: number) => void = () => {};
+  /** Brushed against a car or a wall hard enough to feel. */
+  onScrape: () => void = () => {};
   onHit: (v: number) => void = () => {};
+  onWinded: () => void = () => {};
 
-  constructor(scene: THREE.Scene, mat: THREE.Material, wear: Wear, private col: Collision, private traffic: Traffic) {
+  constructor(scene: THREE.Scene, private mat: THREE.Material, wear: Wear, private col: Collision, private traffic: Traffic) {
     this.human = new Humanoid(wear);
     this.board = new THREE.Mesh(this.makeBoard(wear), mat);
     this.board.castShadow = true;
@@ -92,13 +119,27 @@ export class Player {
     this.trail = new Trail(scene);
   }
   private makeBoard(w: Wear) {
-    const b = find('board', w.board);
-    return boardGeo(b.col, b.alt);
+    return boardGeo(find('board', w.board));
   }
   dress(w: Wear) {
     this.human.dress(w);
     this.board.geometry.dispose();
     this.board.geometry = this.makeBoard(w);
+  }
+  /** Which bicycle he is about to ride: the hire bike, or his own. */
+  saddle(id: string) {
+    if (id === this.bikeId) return;
+    this.bikeId = id;
+    this.bike.drop();
+    this.bike = makeBike(this.mat, find('bike', id));
+    this.bike.root.visible = this.mode === 'bike';
+    this.tilt.add(this.bike.root);
+  }
+  get bikeName() {
+    return this.bikeId;
+  }
+  get ownBike() {
+    return this.bikeId !== 'sewa';
   }
   place(x: number, z: number, heading: number, y?: number) {
     const g = y ?? this.col.ground(x, z, 0.3, 0.5);
@@ -108,7 +149,10 @@ export class Player {
     this.speed = this.vy = this.slopeV = 0;
     this.grounded = true;
     this.grind = this.trick = this.queued = null;
-    this.bailT = this.vert = this.spin = this.rush = this.rest = 0;
+    this.bailT = this.vert = this.spin = this.pace = 0;
+    this.rush = this.manual = this.winded = false;
+    this.stam = this.fit.stam;
+    this.fuel = this.fit.tank;
     this.trail.clear();
     this.combo = { names: [], pts: 0 };
   }
@@ -126,16 +170,38 @@ export class Player {
     this.human.root.position.y = 0;
     this.human.animate(pose, dt, t, o.speed, o.steer, o.k);
   }
+  /** On the delivery bike? */
+  get working() {
+    return !!this.moto;
+  }
+  /** Onto the delivery bike, box and all. */
+  startMoto(paint: number) {
+    this.setMode('walk');
+    this.setMode('scoot');
+    const g = new THREE.Group(), add = (name: string, y: number, z: number, s = 1) => {
+      const m = new THREE.Mesh(glossGeo(pieces(name, { paint })), this.mat);
+      m.position.set(0, y, z);
+      m.scale.setScalar(s);
+      m.castShadow = true;
+      g.add(m);
+    };
+    add('kapcai', 0, 0);
+    add('kotak', 0.84, -0.7, 1.12);
+    this.scooter.root.visible = false;
+    this.tilt.add((this.moto = g));
+  }
   setMode(m: Mode) {
     if (this.mode === m) return;
     this.finishCombo();
     this.mode = m;
     this.grind = this.trick = this.queued = null;
-    this.rush = 0;
+    this.rush = this.manual = false;
+    this.pace = 0;
     this.lean = this.human.root.rotation.z = this.human.root.position.x = 0;
     this.board.visible = m === 'skate';
     this.bike.root.visible = m === 'bike';
     this.scooter.root.visible = m === 'scoot';
+    if (this.moto) this.moto.removeFromParent(), (this.moto = null);
     this.human.squash = 0.85;
   }
   get radius() {
@@ -144,7 +210,7 @@ export class Player {
 
   private award(name: string, pts: number) {
     // Repeating the same trick in one combo is worth half as much each time.
-    pts *= 0.5 ** this.combo.names.filter((n) => n === name).length;
+    pts *= 0.5 ** this.combo.names.filter((n) => n === name).length * this.fit.flair;
     this.combo.names.push(name);
     this.combo.pts += pts;
     this.comboT = 1.3;
@@ -158,7 +224,8 @@ export class Player {
   }
   private bail() {
     this.bailT = 1.15;
-    this.vert = this.spin = this.rush = 0;
+    this.vert = this.spin = this.pace = 0;
+    this.rush = this.manual = false;
     this.trick = this.queued = null;
     this.grind = null;
     this.combo = { names: [], pts: 0 };
@@ -168,9 +235,32 @@ export class Player {
 
   update(dt: number, inp: Drive, camYaw: number, t: number) {
     // Small fixed-ish substeps keep ramps and thin walls reliable on slow phones.
+    this.legs(dt, inp);
+    this.rushStep(dt, !!inp.rush);
     const n = Math.max(1, Math.ceil(dt / 0.017));
     for (let i = 0; i < n; i++) this.step(dt / n, inp, camYaw, i === 0);
     this.draw(dt, t, inp);
+  }
+
+  /** Tap to speed up, hold for a steady jog. Going all out empties the lungs quickly. */
+  private legs(dt: number, inp: Drive) {
+    const max = this.fit.stam;
+    if (this.mode !== 'walk') {
+      this.stam = Math.min(max, this.stam + 9 * dt);
+      return;
+    }
+    if (inp.jump && this.bailT <= 0) this.pace += this.winded ? 0.07 : 0.22;
+    if (inp.hold && this.pace < RUN.easy) this.pace = Math.min(RUN.easy, this.pace + 1.3 * dt);
+    else this.pace -= (0.2 + 0.95 * this.pace) * dt;
+    this.pace = clamp(this.pace, 0, this.winded ? 0.2 : this.weak ? 0.3 : this.tired ? 0.4 : 1);
+    if (this.pace <= RUN.easy) this.stam = Math.min(max, this.stam + (this.winded ? 12 : 1.5 + 15 * (1 - this.pace / RUN.easy)) * dt);
+    else this.stam -= (2.5 + 24 * ((this.pace - RUN.easy) / (1 - RUN.easy)) ** 2) * this.fit.thrift * dt;
+    if (this.stam <= 0 && !this.winded) {
+      this.stam = 0;
+      this.winded = true;
+      this.onWinded();
+    }
+    if (this.winded && this.stam > max * 0.3) this.winded = false;
   }
 
   private step(dt: number, inp: Drive, camYaw: number, first: boolean) {
@@ -179,13 +269,12 @@ export class Player {
     // Screen right is (-cos, sin) for a camera looking along (sin, cos).
     const wx = sn * inp.y - cs * inp.x, wz = cs * inp.y + sn * inp.x;
     const want = m > 0.05 ? Math.atan2(wx, wz) : this.heading;
-    const jump = first && inp.jump, trick = first && inp.trick;
+    const jump = first && inp.jump && this.mode !== 'walk', flick = first ? inp.trick : null;
     this.grindCd -= dt;
     this.effort = 0;
     if (this.grounded) this.vert = Math.max(0, this.vert - dt);
     this.sideT -= dt;
     this.spin = approach(this.spin, 0, 4.2 * dt);
-    this.rushStep(dt, first && !!inp.rush);
 
     if (this.bailT > 0) {
       this.bailT -= dt;
@@ -197,22 +286,23 @@ export class Player {
 
     const diff = wrap(want - this.heading);
     if (this.mode === 'walk') {
-      const run = m > 0.8 && !this.tired;
-      const top = (m > 0.05 ? (run ? 7.4 : lerp(1.6, 4.2, Math.min(1, m / 0.8))) : 0) * (run ? this.power : 1);
-      this.speed = this.grounded ? approach(this.speed, top, (top > this.speed ? 22 : 30) * dt) : approach(this.speed, Math.max(top * 0.9, this.speed * 0.6), 6 * dt);
+      // Running carries on straight ahead by itself if the thumb is off the stick.
+      const run = this.pace > 0.02, slow = this.weak ? 0.72 : 1;
+      const top = (run ? lerp(RUN.jog, Math.max(RUN.jog + 0.6, this.fit.sprint * this.power), this.pace) : m > 0.05 ? lerp(1.4, RUN.jog, m) : 0) * slow;
+      this.speed = this.grounded ? approach(this.speed, top, (top > this.speed ? 16 : run ? 9 : 26) * dt) : approach(this.speed, Math.max(top * 0.9, this.speed * 0.6), 6 * dt);
       if (m > 0.05) this.heading = dampAngle(this.heading, want, this.grounded ? 13 : 4, dt);
       this.steer = 0;
-      if (run) this.effort = 1;
+      if (run || m > 0.05) this.effort = 0.25 + this.pace * 0.95;
     } else {
       const bike = this.mode === 'bike', ev = this.mode === 'scoot';
       // A motor does not get tired, and teh tarik does not make it faster.
-      const hot = this.rush > 0, max = ev ? 13.6 : (bike ? 12.5 : 10.8) * this.power * (this.tired ? 0.62 : 1) * (hot ? RUSH.k : 1);
+      const hot = this.rush, wet = this.fit.wet, max = (ev ? (this.moto ? 14.6 : 13.6) : (bike ? 12.5 * this.fit.pedal : 10.8) * this.power * (this.tired || this.weak ? 0.62 : 1) * (hot ? RUSH.k : 1)) * (1 - 0.14 * wet);
       if (this.grounded) {
         // A burst carries on straight ahead by itself if the thumb is off the stick.
         if (hot && m <= 0.1) this.speed = Math.max(this.speed, Math.min(max, this.speed + 16 * dt));
         else if (m > 0.1 && !(this.vert > 0 && Math.abs(diff) > 1.2)) {
           if (Math.abs(diff) < 2.3 || this.speed < 1.2) {
-            const rate = lerp(bike ? 4.4 : 5, bike ? 2.1 : ev ? 2.25 : 2.4, clamp(this.speed / 12, 0, 1)) * (this.speed < 1.2 ? 1.8 : 1);
+            const rate = lerp(bike ? 4.4 : 5, bike ? 2.1 : ev ? 2.25 : 2.4, clamp(this.speed / 12, 0, 1)) * (this.speed < 1.2 ? 1.8 : 1) * (1 - 0.28 * wet);
             this.heading += clamp(diff, -rate * dt, rate * dt);
             this.steer = damp(this.steer, clamp(diff * 1.4, -1, 1), 8, dt);
             const goal = max * (hot ? 1 : m) * (0.55 + 0.45 * Math.max(0, Math.cos(diff)));
@@ -221,7 +311,7 @@ export class Player {
               this.effort = ev ? 0 : hot ? 1 : 0.4;
               this.pushT = Math.min(0.9, this.pushT + dt * 2.4);
             } else {
-              this.speed = Math.max(goal, this.speed - (this.rest > RUSH.rest - 1.6 ? 3.6 : 1.4) * dt);
+              this.speed = Math.max(goal, this.speed - (this.coast > 0 ? 3.6 : 1.4) * dt);
               this.pushT = Math.max(0, this.pushT - dt * 2.4);
             }
           } else {
@@ -248,15 +338,15 @@ export class Player {
     }
 
     if (jump && (this.grounded || this.airT < 0.1)) this.leap();
-    if (trick && this.mode === 'skate') {
-      const k = m < 0.35 ? 'none' : Math.abs(inp.x) > Math.abs(inp.y) ? (inp.x > 0 ? 'right' : 'left') : inp.y > 0 ? 'up' : 'down';
-      // Pushing forward is the resting thumb position, so "up" still means a kickflip at speed.
-      const T = TRICKS[k === 'up' && this.speed > 4 && Math.abs(inp.x) < 0.25 && inp.y > 0.8 ? 'none' : k];
+    if (flick && this.mode === 'skate') {
+      const T = TRICKS[flick];
+      // A tap on the ground is just an ollie; in the air it is a grab.
       if (this.grounded) {
         this.leap();
-        this.queued = T;
+        this.queued = T.grab ? null : T;
       } else this.queued = T;
     }
+    this.wheelie(dt, !!inp.manual);
     if (!this.grounded && this.queued && !this.trick && this.vy > -5) {
       this.trick = this.queued;
       this.queued = null;
@@ -271,36 +361,60 @@ export class Player {
         this.award(d.name, d.pts);
       }
     }
-    if (this.grounded && this.combo.names.length && (this.comboT -= dt) <= 0) this.finishCombo();
+    if (this.grounded && this.combo.names.length && !this.manual && (this.comboT -= dt) <= 0) this.finishCombo();
 
     this.slide(dt);
     if (!this.grounded && this.mode === 'skate' && this.speed > 2 && this.vy < 2.4 && this.grindCd <= 0) this.tryGrind();
   }
 
-  /** 1 when the boost is ready, 0 right after it runs out. */
+  /** How full the boost tank is, 0 to 1. */
   get charge() {
-    return this.rush > 0 ? this.rush / RUSH.on : 1 - this.rest / RUSH.rest;
+    return clamp(this.fuel / this.fit.tank, 0, 1);
   }
-  private rushStep(dt: number, ask: boolean) {
-    if (this.rush > 0) {
-      if ((this.rush -= dt) <= 0) this.rush = 0;
-    } else this.rest = Math.max(0, this.rest - dt);
-    this.rushAsk -= dt;
-    if (this.mode !== 'skate') return;
-    // Asked for in the air: it fires on landing.
-    if (ask) this.rushAsk = this.grounded ? 0.12 : 0.9;
-    if (this.rushAsk > 0 && this.rush <= 0 && this.rest <= 0 && this.bailT <= 0 && this.vert <= 0 && (this.grounded || this.grind)) {
-      this.rushAsk = 0;
-      this.rush = RUSH.on;
-      this.rest = RUSH.rest;
-      this.speed = Math.max(this.speed + 2.5, 7);
+  /** Burns while the button is down, and fills up again from the moment it is let go. */
+  private rushStep(dt: number, held: boolean) {
+    this.coast -= dt;
+    if (!held) this.rushLock = false;
+    const can = held && !this.rushLock && this.mode === 'skate' && this.bailT <= 0 && this.vert <= 0;
+    if (this.rush) {
+      this.fuel -= dt;
+      if (this.fuel <= 0) (this.fuel = 0), (this.rushLock = true);
+      if (!can || this.rushLock) {
+        this.rush = false;
+        this.coast = 1.6;
+      }
+      return;
+    }
+    if (can && this.fuel > 0.3 && (this.grounded || this.grind)) {
+      this.rush = true;
+      this.fuel -= 0.15;
+      this.speed = Math.max(this.speed + 2.2, 7);
       this.human.squash = 0.8;
       this.onSfx('boost');
+    } else this.fuel = Math.min(this.fit.tank, this.fuel + (this.fit.tank / RUSH.fill) * dt);
+  }
+  /** Manual: nose up, rolling on the back wheels. It pays while it lasts and keeps the combo open. */
+  private wheelie(dt: number, held: boolean) {
+    const can = held && this.mode === 'skate' && this.grounded && this.speed > 2.5 && this.vert <= 0;
+    if (this.manual) {
+      this.manualT -= dt;
+      this.combo.pts += 130 * this.fit.flair * dt;
+      if (!can || this.manualT <= 0) {
+        this.manual = false;
+        this.manualT = -0.5;
+        this.comboT = 1;
+      }
+    } else if (this.manualT < 0) this.manualT = Math.min(0, this.manualT + dt);
+    else if (can) {
+      this.manual = true;
+      this.manualT = 3;
+      this.award('Manual', 60);
     }
   }
 
   private leap() {
-    this.vy = (this.mode === 'skate' ? 5.5 : this.mode === 'bike' ? 4.6 : this.mode === 'scoot' ? 4.4 : 5.6) + Math.max(0, this.slopeV) * 0.75;
+    this.manual = false;
+    this.vy = (this.mode === 'skate' ? 5.5 : this.mode === 'bike' ? 4.6 : 4.4) + Math.max(0, this.slopeV) * 0.75;
     this.grounded = false;
     this.airT = 1;
     this.human.squash = 1.18;
@@ -374,7 +488,7 @@ export class Player {
         this.vy = 0;
         this.human.squash = clamp(1 - hard * 0.045, 0.62, 1);
         this.onSfx('land', clamp(hard / 8, 0.3, 1));
-        if (this.trick && this.trickT < 0.72) this.bail();
+        if (this.trick && !this.trick.grab && this.trickT < 0.7) this.bail();
         else if (this.trick) {
           this.award(this.trick.name, this.trick.pts);
           this.trick = null;
@@ -433,6 +547,7 @@ export class Player {
     if (l > 0.15) this.heading = Math.atan2(tx, tz);
     this.speed *= Math.max(0.2, l);
     if (hit > 3) this.onSfx('bump');
+    if (hit > 1.6) this.onScrape();
   }
 
   private tryGrind() {
@@ -450,7 +565,7 @@ export class Player {
       this.speed = Math.max(4.5, this.speed);
       if (this.trick && this.trickT > 0.5) this.award(this.trick.name, this.trick.pts);
       this.trick = this.queued = null;
-      this.award(Math.abs(dot) > 0.86 ? '50-50 Grind' : 'Boardslide', 180);
+      this.award(Math.abs(dot) > 0.93 ? '50-50 Grind' : Math.abs(dot) > 0.8 ? 'Crooked Grind' : 'Boardslide', 180);
       this.onSfx('land', 0.6);
       return;
     }
@@ -461,7 +576,7 @@ export class Player {
     const u = clamp(g.t, 0, 1);
     this.pos.set(r.ax + (r.bx - r.ax) * u, r.ay + (r.by - r.ay) * u, r.az + (r.bz - r.az) * u);
     this.heading = dampAngle(this.heading, Math.atan2((r.bx - r.ax) * g.dir, (r.bz - r.az) * g.dir), 20, dt);
-    this.combo.pts += 260 * dt;
+    this.combo.pts += 260 * this.fit.flair * dt;
     this.speed = Math.max(4, this.speed - 0.8 * dt);
     if ((this.grindSfx -= dt) <= 0) {
       this.grindSfx = 0.08;
@@ -498,34 +613,37 @@ export class Player {
     let pose: Pose = 'move', k = 0;
     if (this.bailT > 0.25) pose = 'bail';
     else if (this.mode === 'bike') pose = 'bike';
-    else if (this.mode === 'scoot') pose = 'scoot';
+    else if (this.mode === 'scoot') pose = this.moto ? 'motor' : 'scoot';
     else if (this.mode === 'skate') {
-      pose = this.grind ? 'grind' : this.grounded ? 'skate' : 'crouch';
-      k = this.grounded && this.pushT > 0.25 ? Math.min(1, this.pushT * 1.4) : 0;
+      pose = this.grind ? 'grind' : this.manual ? 'manual' : this.grounded ? 'skate' : this.trick?.grab ? 'indy' : 'crouch';
+      k = pose === 'skate' && this.pushT > 0.25 ? Math.min(1, this.pushT * 1.4) : 0;
     } else if (!this.grounded) pose = 'air';
+    else if (this.winded && this.speed < 0.6) pose = 'lelah';
+    if (pose === 'bike' && this.ownBike && find('bike', this.bikeId).race) k = 1;
     if (this.emote && this.speed < 0.6 && this.grounded && this.bailT <= 0) pose = this.emote;
-    this.human.animate(pose, dt, t, this.speed, pose === 'scoot' ? this.bars / SCOOT.turn : this.steer, k);
-    this.human.root.position.y = this.bailT > 0 ? 0 : this.mode === 'skate' ? 0.09 : this.mode === 'scoot' ? SCOOT.deck : 0;
+    this.human.animate(pose, dt, t, this.speed, pose === 'scoot' || pose === 'motor' ? this.bars / SCOOT.turn : this.steer, k);
+    this.human.root.position.y = this.bailT > 0 ? 0 : this.mode === 'skate' ? 0.09 : this.mode === 'scoot' && !this.moto ? SCOOT.deck : 0;
 
     if (this.mode === 'skate') {
       const T = this.trick, b = this.board;
       const u = T ? Math.min(1, this.trickT) : 0, e = u * u * (3 - 2 * u);
-      b.rotation.set(T ? T.pitch * e * TAU : !this.grounded && this.vy > 1 ? -0.35 : 0, T ? T.yaw * e * TAU : 0, T ? T.roll * e * TAU : -this.steer * 0.2, 'YXZ');
-      b.position.y = T ? 0.05 + Math.sin(u * Math.PI) * 0.1 : this.bailT > 0 ? 0 : 0;
+      b.rotation.set(T ? T.pitch * e * TAU : this.manual ? -0.3 : !this.grounded && this.vy > 1 ? -0.35 : 0, T ? T.yaw * e * TAU : 0, T ? T.roll * e * TAU : -this.steer * 0.2, 'YXZ');
+      b.position.y = T && !T.grab ? 0.05 + Math.sin(u * Math.PI) * 0.1 : this.manual ? 0.055 : 0;
       b.position.x = damp(b.position.x, this.bailT > 0.2 ? 0.9 : 0, 6, dt);
-      if (T) this.human.root.position.y += Math.sin(u * Math.PI) * 0.22;
+      if (T && !T.grab) this.human.root.position.y += Math.sin(u * Math.PI) * 0.22;
     } else if (this.mode === 'bike') for (const w of this.bike.wheels) w.rotation.x += (this.speed / 0.33) * dt;
     else if (this.mode === 'scoot') {
-      const k = this.scooter;
+      const k = this.scooter, M = this.moto;
       for (const w of k.wheels) w.rotation.x += (this.speed / 0.112) * dt;
       this.bars = damp(this.bars, this.steer * SCOOT.turn * (1 - 0.45 * clamp(this.speed / 13, 0, 1)), 10, dt);
       k.turn(this.bars);
       // Lean the whole thing into the corner, rider and all.
-      this.lean = damp(this.lean, this.bailT > 0.2 ? 1.35 : -this.steer * 0.2 * clamp(this.speed / 7, 0, 1), 9, dt);
+      this.lean = damp(this.lean, this.bailT > 0.2 ? 1.35 : -this.steer * (M ? 0.34 : 0.2) * clamp(this.speed / 7, 0, 1), 9, dt);
+      if (M) (M.rotation.z = this.lean), (M.position.x = damp(M.position.x, this.bailT > 0.2 ? -0.7 : 0, 6, dt));
       k.root.rotation.z = this.lean;
       k.root.position.x = damp(k.root.position.x, this.bailT > 0.2 ? -0.7 : 0, 6, dt);
       this.human.root.rotation.z = this.bailT > 0 ? 0 : this.lean;
-      if (this.bailT <= 0) this.human.root.position.x = -Math.sin(this.lean) * SCOOT.deck;
+      if (this.bailT <= 0) this.human.root.position.x = M ? 0 : -Math.sin(this.lean) * SCOOT.deck;
     }
 
     if (this.mode === 'walk' && this.grounded && this.speed > 1) {
@@ -535,7 +653,7 @@ export class Player {
         this.onSfx('step', this.speed > 5 ? 1.5 : 1);
       }
     }
-    this.trail.step(dt, p.x, this.visY, p.z, this.heading, this.mode === 'skate' ? Math.min(1, this.rush * 2.5) : 0);
+    this.trail.step(dt, p.x, this.visY, p.z, this.heading, this.mode === 'skate' ? (this.rush ? 1 : 0) : this.mode === 'walk' ? clamp((this.pace - 0.6) / 0.35, 0, 0.8) : 0);
     void inp;
   }
 }

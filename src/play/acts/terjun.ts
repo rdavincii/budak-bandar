@@ -1,15 +1,15 @@
 import * as THREE from 'three';
 import { clamp, damp, dampAngle, Rng, smooth, TAU } from '../../core/util';
 import { KERB } from '../../world/layout';
-import { Act, cell, medalFor, type Kit } from './act';
+import { Act, cell, gauge, medalFor, type Kit } from './act';
 
-export const JUMP_MARKS = [350, 600, 800] as const;
+export const JUMP_MARKS = [500, 850, 1200] as const;
 /** Bullseye on the field at Dataran Merdeka. */
 export const TARGET = { x: -384, z: 48 };
-const TOWER = { x: -120, z: -60 }, DECK = 100, EDGE = 15.4;
+const TOWER = { x: -120, z: -60 }, DECK = 100, EDGE = 15.4, CEIL = 128;
 const D = Math.hypot(TARGET.x - TOWER.x, TARGET.z - TOWER.z), DX = (TARGET.x - TOWER.x) / D, DZ = (TARGET.z - TOWER.z) / D, H = Math.atan2(DX, DZ);
 /** The canopy opens by itself here. */
-const FLOOR = 62;
+const FLOOR = 58;
 const LANDING = [[3, 500, 'Tepat!'], [8, 350, 'Hampir tepat!'], [16, 200, 'Bagus!'], [30, 80, 'Selamat mendarat']] as const;
 
 /** BASE jump off Menara KL: fall, open, steer through the rings and land on Dataran Merdeka. */
@@ -20,6 +20,18 @@ export class Terjun extends Act {
   heading = H;
   private bank = 0;
   private brake = 0;
+  /** Pulling both toggles, 0 to 1, and how much height is left in the wing. */
+  private lift = 0;
+  puff = 1;
+  private spin = 0;
+  private turned = 0;
+  private flip = 0;
+  private flips = 0;
+  private near = 0;
+  private bonus = 0;
+  private warm: { m: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; x: number; z: number; r: number }[] = [];
+  private uT = { value: 0 };
+  private buzz = new Set<number>();
   private open = 0;
   private slow = 0.45;
   points = 0;
@@ -59,16 +71,17 @@ export class Terjun extends Act {
   }
   private pads() {
     const p = this.phase;
-    this.k.hud.setAct({ a: p === 'deck' ? ['leap', 'Terjun!'] : p === 'fall' ? ['chute', 'Buka'] : undefined, stick: p === 'fall' || p === 'glide' });
+    this.k.hud.setAct({ a: p === 'deck' ? ['leap', 'Terjun!'] : p === 'fall' ? ['chute', 'Buka'] : p === 'glide' ? ['up', 'Naik'] : undefined, c: p === 'fall' || p === 'glide' ? ['spin', 'Pusing'] : undefined, stick: p === 'fall' || p === 'glide' });
   }
   /** Rings lead from where the canopy opened down to the bullseye. */
   private lay() {
-    const from = this.p, n = 7, g = new THREE.TorusGeometry(4.3, 0.26, 10, 44), dx = TARGET.x - from.x, dz = TARGET.z - from.z, L = Math.hypot(dx, dz), sx = -dz / L, sz = dx / L, r = new Rng(Math.floor(from.y * 100)), s = r.chance(0.5) ? 1 : -1;
+    const from = this.p, n = 9, g = new THREE.TorusGeometry(4.3, 0.26, 10, 44), dx = TARGET.x - from.x, dz = TARGET.z - from.z, L = Math.hypot(dx, dz), sx = -dz / L, sz = dx / L, r = new Rng(Math.floor(from.y * 100)), s = r.chance(0.5) ? 1 : -1;
+    this.columns(from, dx, dz, sx, sz, s, r);
     // The canopy costs him about nine metres while it opens. Clear the roof of Sultan Abdul Samad, then drop to the field.
     const y0 = from.y - 9, high = (u: number) => (u < 0.74 ? y0 + ((20 - y0) * u) / 0.74 : 20 - ((u - 0.74) / 0.18) * 14);
     for (let i = 0; i < n; i++) {
-      const u = 0.13 + (i / (n - 1)) * 0.7, off = Math.sin(u * 7.2) * 15 * s * (1 - u * 0.35);
-      const at = new THREE.Vector3(from.x + dx * u + sx * off, high(u), from.z + dz * u + sz * off);
+      const u = 0.12 + (i / (n - 1)) * 0.71, off = Math.sin(u * 7.2) * 20 * s * (1 - u * 0.35), hop = i % 3 === 2 && u < 0.7 ? 12 : 0;
+      const at = new THREE.Vector3(from.x + dx * u + sx * off, high(u) + hop, from.z + dz * u + sz * off);
       const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0xffc61a, transparent: true, opacity: 0.95, fog: false }));
       m.userData.own = true;
       m.position.copy(at);
@@ -79,6 +92,22 @@ export class Terjun extends Act {
       const a = this.rings[i - 1]?.at ?? from, b = this.rings[i + 1]?.at ?? new THREE.Vector3(TARGET.x, KERB, TARGET.z);
       q.dir.copy(b).sub(a).setY(0).normalize();
       q.m.rotation.y = Math.atan2(q.dir.x, q.dir.z);
+    });
+  }
+  /** Warm air rises off sun-baked roofs: three columns to climb in, each out to one side. */
+  private columns(from: THREE.Vector3, dx: number, dz: number, sx: number, sz: number, s: number, r: Rng) {
+    [0.27, 0.48, 0.66].forEach((u, i) => {
+      const off = (i % 2 ? -1 : 1) * s * r.range(15, 24), x = from.x + dx * u + sx * off, z = from.z + dz * u + sz * off, R = 11 - i;
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(R, R * 0.75, 110, 36, 1, true).translate(0, 55, 0), new THREE.ShaderMaterial({
+        transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { t: this.uT },
+        vertexShader: 'varying vec2 v; void main(){ v = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader: 'varying vec2 v; uniform float t; void main(){ float s = sin(v.x * 50.0 + v.y * 9.0) * 0.5 + 0.5, w = fract(v.y * 7.0 - t * 0.55 + sin(v.x * 12.6) * 0.12); float a = smoothstep(0.0, 0.3, w) * smoothstep(1.0, 0.55, w) * (0.35 + s * 0.65) * smoothstep(0.0, 0.18, v.y) * smoothstep(1.0, 0.75, v.y); gl_FragColor = vec4(1.0, 0.62, 0.22, a * 0.42); }',
+      }));
+      m.userData.own = true;
+      m.position.set(x, 0, z);
+      m.renderOrder = 6;
+      this.root.add(m);
+      this.warm.push({ m, x, z, r: R });
     });
   }
   private shout(a: string, b: string, c: 'bank' | 'fail' | 'live') {
@@ -96,10 +125,13 @@ export class Terjun extends Act {
   pull(auto = false) {
     if (this.phase !== 'fall' || (this.p.y > DECK - 3 && !auto)) return;
     this.phase = 'glide';
+    const off = Math.abs(((this.flip + Math.PI) % TAU) - Math.PI);
+    // Opening upside down twists the lines: he spins until they clear
+    this.spin = off > 0.9 ? 1.6 : 0;
     this.fell = Math.round(clamp((DECK - this.p.y) / (DECK - FLOOR), 0, 1) * 100);
     this.points += this.fell;
     this.k.sound.play('chute');
-    this.shout(auto ? 'Buka sendiri!' : 'Payung buka!', `Free fall +${this.fell}`, 'bank');
+    this.shout(this.spin ? 'Tali berbelit!' : auto ? 'Buka sendiri!' : 'Payung buka!', this.spin ? 'Opened while tumbling' : `Free fall +${this.fell}`, this.spin ? 'fail' : 'bank');
     this.chute.visible = true;
     this.lay();
     this.pads();
@@ -128,36 +160,71 @@ export class Terjun extends Act {
         this.vel.x = damp(this.vel.x, fx * v, 2, dt);
         this.vel.z = damp(this.vel.z, fz * v, 2, dt);
         p.addScaledVector(this.vel, dt);
+        // Somersaults: hold to turn, and be level again before opening
+        const turn = i.held('mode') || i.held('trick');
+        const was = this.flip;
+        this.flip += turn ? real * 7.4 : 0;
+        if (!turn) this.flip = damp(this.flip, Math.round(this.flip / TAU) * TAU, 6, real);
+        if (Math.floor((this.flip + 0.5) / TAU) > Math.floor((was + 0.5) / TAU)) {
+          this.flips++;
+          this.points += 40;
+          this.bonus += 40;
+          k.sound.play('trick');
+          this.shout(['Balik kuang!', 'Dua kali!', 'Tiga kali!', 'Gila!'][Math.min(3, this.flips - 1)], '+40', 'bank');
+        }
         if (i.take('jump')) this.pull();
         else if (p.y <= FLOOR) this.pull(true);
       }
       this.bank = damp(this.bank, sx, 4, real);
       this.hiss = clamp(-this.vel.y / 22, 0.15, 1);
       const far = clamp((DECK - p.y) / 12, 0, 1);
-      k.player.stage(p.x, p.y, p.z, this.heading, far > 0.12 ? 'dive' : 'air', real, t, { steer: this.bank });
+      k.player.stage(p.x, p.y, p.z, this.heading, far > 0.12 ? 'dive' : 'air', real, t, { steer: this.bank, tilt: this.roll.setFromEuler(this.e.set(this.flip, 0, 0)) });
       this.shoot(real, p.x - fx * (3.2 + far) + fz * 0.6, p.y + 2.9 + far * 1.6, p.z - fz * (3.2 + far) - fx * 0.6, p.x + fx * 5, p.y - 3.4, p.z + fz * 5, 66 + far * 12, 7);
     } else if (this.phase === 'glide') {
       this.open = Math.min(1, this.open + real * 1.7);
-      const dive = clamp(sy, 0, 1), back = clamp(-sy, 0, 1);
-      this.brake = damp(this.brake, back, 5, real);
-      this.bank = damp(this.bank, sx, 3.4, real);
-      this.heading -= this.bank * (0.78 - this.brake * 0.2) * real;
-      const V = 10 + dive * 2.4 - this.brake * 4.6, S = 1.75 + dive * 2.9 - this.brake * 0.55 + Math.abs(this.bank) * 0.55;
+      this.uT.value = t;
+      const dive = clamp(sy, 0, 1), back = clamp(-sy, 0, 1), up = live && i.held('jump') && this.puff > 0.02, coil = live && (i.held('mode') || i.held('trick')) && p.y > 14, g0 = Math.max(KERB, k.world.col.raw(p.x, p.z));
+      this.brake = damp(this.brake, Math.max(back, up ? 0.75 : 0), 5, real);
+      this.lift = damp(this.lift, up ? 1 : 0, 4.5, real);
+      // Diving and warm air fill the wing; climbing spends it
+      const air = this.warm.find((w) => Math.hypot(p.x - w.x, p.z - w.z) < w.r), rise = air ? 1 - (Math.hypot(p.x - air.x, p.z - air.z) / air.r) ** 3 : 0;
+      this.puff = clamp(this.puff + (up ? -0.42 : 0.1 + dive * 0.4 + rise * 0.6) * real, 0, 1);
+      if (air && !this.buzz.has(air.x)) this.buzz.add(air.x), this.k.sound.play('boost'), this.shout('Udara panas!', 'Circle in here to climb', 'live');
+      this.spin = Math.max(0, this.spin - real);
+      const lean = this.spin > 0 ? 1 : coil ? (Math.abs(this.bank) > 0.25 ? Math.sign(this.bank) : Math.sign(sx) || 1) * 1.45 : sx;
+      this.bank = damp(this.bank, lean, coil ? 2.6 : 3.4, real);
+      const yaw = this.bank * (coil || this.spin > 0 ? 1.85 : 0.86 - this.brake * 0.2) * real;
+      this.heading -= yaw;
+      if (coil) {
+        this.turned += Math.abs(yaw);
+        if (this.turned >= TAU) {
+          this.turned -= TAU;
+          this.points += 60;
+          this.bonus += 60;
+          this.k.sound.play('trick');
+          this.shout('Pusingan!', '+60', 'bank');
+        }
+      } else this.turned = Math.max(0, this.turned - real);
+      const V = 10.5 + dive * 4 - this.brake * 3.4 + (coil ? 1.5 : 0), S = 1.35 + dive * 4.2 - back * 0.5 + Math.abs(this.bank) * 0.5 + (coil ? 2.4 : 0) - this.lift * 6.4 - rise * 5.6 * clamp((CEIL - p.y) / 12, 0, 1);
       const q = 0.35 + this.open * 2.4;
       this.vel.x = damp(this.vel.x, fx * V + this.wind.x, q, real);
       this.vel.z = damp(this.vel.z, fz * V + this.wind.y, q, real);
-      this.vel.y = damp(this.vel.y, -S, q * 1.5, real);
+      this.vel.y = damp(this.vel.y, p.y > CEIL ? -1 : -S, q * 1.3, real);
       if (live) p.addScaledVector(this.vel, real);
+      // Skimming a rooftop is worth something too
+      if (live && g0 > 8 && p.y - g0 < 5 && p.y - g0 > 0.4) {
+        if ((this.near += real) > 0.5) (this.near = -2.5), (this.points += 50), (this.bonus += 50), this.k.sound.play('coin'), this.shout('Nyaris!', 'Rooftop skim +50', 'bank');
+      } else this.near = Math.min(0, this.near + real);
       this.hiss = 0.22 + dive * 0.3;
       this.wear(real, 1);
       this.gates(real);
       const g = Math.max(KERB, k.world.col.raw(p.x, p.z));
       if (live && p.y <= g + 0.05) this.touch(g);
       else if (live && k.world.col.inside(p.x, p.y + 0.6, p.z, 0.35)) this.smack();
-      this.e.set(0, 0, this.bank * 0.42);
-      k.player.stage(p.x, p.y, p.z, this.heading, p.y < g + 3 ? 'air' : 'payung', real, t, { steer: -this.bank, k: this.brake, tilt: this.roll.setFromEuler(this.e) });
+      this.e.set(-this.lift * 0.3 + dive * 0.22, 0, this.bank * 0.5);
+      k.player.stage(p.x, p.y, p.z, this.heading, p.y < g + 3 ? 'air' : 'payung', real, t, { steer: clamp(-this.bank, -1, 1), k: Math.max(this.brake, this.lift), tilt: this.roll.setFromEuler(this.e) });
       const low = smooth(16, 3, p.y);
-      this.shoot(real, p.x - fx * (11.5 - low * 4), p.y + 5 - low * 1.8, p.z - fz * (11.5 - low * 4), p.x + fx * 9, p.y + 0.6 - low * 0.4, p.z + fz * 9, 58, this.open < 1 ? 2.6 : 6);
+      this.shoot(real, p.x - fx * (11.5 - low * 4), p.y + 5 - low * 1.8 - this.lift * 2.4 + dive * 1.6, p.z - fz * (11.5 - low * 4), p.x + fx * 9, p.y + 0.6 - low * 0.4 + this.lift * 2 - dive * 1.5, p.z + fz * 9, 58 + dive * 9, this.open < 1 ? 2.6 : 6);
     } else {
       this.wait -= real;
       this.hiss = damp(this.hiss, 0, 3, real);
@@ -179,7 +246,7 @@ export class Terjun extends Act {
   private wear(dt: number, up: number) {
     const o = this.open, c = this.chute, pop = 1 - (1 - o) ** 3 + Math.sin(o * Math.PI) * 0.12, s = Math.sin(this.t * 2.3) * 0.012;
     c.position.set(this.p.x, this.p.y + 1.35, this.p.z);
-    c.rotation.set(this.brake * 0.16 - 0.04 + s, this.heading, this.bank * 0.42, 'YXZ');
+    c.rotation.set(this.brake * 0.16 - 0.04 + s - this.lift * 0.22, this.heading, this.bank * 0.5, 'YXZ');
     c.scale.set(0.12 + pop * 0.88, up * (0.35 + pop * 0.65), 0.25 + pop * 0.75);
     void dt;
   }
@@ -251,11 +318,11 @@ export class Terjun extends Act {
     // Blown past the edge of the map? Someone walks him back to the field
     if (this.phase === 'down') this.exit = this.p.x > -412 && Math.abs(this.p.z) < 350 && !this.k.world.col.inside(this.p.x, this.p.y + 0.5, this.p.z, 0.4) ? [this.p.x, this.p.z, this.heading] : [TARGET.x, TARGET.z, this.heading];
     const s = this.points, m = medalFor(s, JUMP_MARKS), d = Math.round(this.gap);
-    this.end({ medal: m, best: s, big: `${s} points`, note: `Free fall ${this.fell}, rings ${this.hits * 50}, landing ${this.landed}${this.phase === 'down' ? ` (${d} m from the middle)` : ''}.${m ? '' : ' Pull back to brake just before you touch down.'}` });
+    this.end({ medal: m, best: s, big: `${s} points`, note: `Free fall ${this.fell}, tricks ${this.bonus}, rings ${this.hits * 50}, landing ${this.landed}${this.phase === 'down' ? ` (${d} m from the middle)` : ''}.${m ? '' : ' Hold Naik to climb, and pull the stick back just before you touch down.'}` });
   }
   panel() {
     const h = Math.max(0, Math.round(this.p.y - KERB));
-    return cell('Tinggi', `${h} m`, this.phase === 'fall' && this.p.y < 74 ? 'hot' : '') + cell('Mata', String(this.points)) + cell('Sasaran', `${Math.round(this.gap)} m`);
+    return cell('Tinggi', `${h} m`, this.phase === 'fall' && this.p.y < 74 ? 'hot' : '') + cell('Mata', String(this.points)) + (this.phase === 'glide' ? gauge('Naik', this.puff, this.puff > 0.6) : '') + cell('Sasaran', `${Math.round(this.gap)} m`);
   }
   dispose() {
     const w = this.k.world;

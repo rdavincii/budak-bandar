@@ -3,7 +3,7 @@ import { damp, TAU } from '../core/util';
 import { assemble, cloth, figureMat, parts, type Palette, type Print } from './figure';
 import { fabric, mainDye, sample } from './acts/batik';
 import { find, mine, type Wear } from './items';
-import { BONES, chest, palm, poseRig, REST, solve, stride, type Pose, type Rig } from './rig';
+import { BONES, chest, palm, poseRig, reach, REST, solve, stride, type Pose, type Rig } from './rig';
 export type { Pose };
 
 const shade = (c: number, k: number) => {
@@ -11,7 +11,9 @@ const shade = (c: number, k: number) => {
   k < 1 ? q.multiplyScalar(k) : q.lerp(new THREE.Color(0xffffff), k - 1);
   return q.getHex();
 };
-const SHOE = 0xe2383f;
+
+/** The hand that holds an umbrella, and the height of the umbrella's own origin above it. */
+export const HOLD = { x: -0.17, y: 1.2, z: 0.27, up: 0.31 };
 
 /** The boy, or a kart rival when `rival` is set: one smooth skinned mesh, rebuilt when he changes clothes. */
 export class Humanoid {
@@ -30,8 +32,14 @@ export class Humanoid {
   private phase = 0;
   private blink = 2;
   squash = 1;
+  /** Held over his head in the right hand while he is on foot. */
+  brolly: THREE.Object3D | null = null;
+  /** Where he is in his stride, in radians. */
+  get stride() {
+    return this.phase;
+  }
 
-  constructor(wear: Wear, private skin = 0xc68a5c, private rival = false) {
+  constructor(wear: Wear, private skin = 0xc68a5c, private rival = false, private pack = true) {
     this.look = figureMat(this.bones, skin);
     this.mesh = new THREE.Mesh(new THREE.BufferGeometry(), this.look.m);
     this.mesh.customDepthMaterial = this.look.depth;
@@ -45,7 +53,7 @@ export class Humanoid {
   }
 
   dress(w: Wear) {
-    const top = find('top', w.top), hat = find('head', w.head), low = find('low', w.low), skin = { col: this.skin, rough: 0.62 }, U = this.look.U;
+    const top = find('top', w.top), hat = find('head', w.head), low = find('low', w.low), shoe = find('shoe', w.shoe), race = shoe.style !== 'street', skin = { col: this.skin, rough: 0.62 }, U = this.look.U;
     U.uCloth.value?.dispose();
     U.uCloth.value = null;
     U.uPrint.value.set(0, 0, 0, 0);
@@ -56,16 +64,17 @@ export class Humanoid {
     }
     const style = top.style, legs = low.style, own = top.id === 'lukis' ? mine.cloth ?? sample('raya') : null;
     const pal: Palette = {
-      skin, hair: { col: 0x1b1412, rough: 0.5 }, shoe: { col: SHOE, rough: 0.55 }, sole: { col: 0xf7f5ef, rough: 0.7 }, sock: legs === 'long' ? undefined : 0xf4f6f7,
+      skin, hair: { col: 0x1b1412, rough: 0.5 }, shoe: { col: shoe.col, rough: 0.55 }, shoealt: { col: shoe.alt, rough: 0.5 }, mark: { col: shoe.mark, rough: 0.4 }, sole: { col: shoe.sole, rough: 0.7 }, sock: legs === 'long' ? undefined : 0xf4f6f7,
       top: top.main, topalt: top.alt, topdark: shade(top.main, 0.7), under: 0xf4f1ea, samping: 0x7c1424, low: low.col,
       bag: { col: 0x23517e, rough: 0.75 }, bagalt: { col: 0xe2383f, rough: 0.75 },
       hat: { col: hat.col, rough: hat.style === 'helmet' ? 0.25 : hat.style === 'headphones' ? 0.35 : 0.9 }, hatdark: { col: shade(hat.col, 0.55), rough: 0.8 }, hatalt: { col: hat.style === 'helmet' ? 0xe2383f : 0xf6f4ee, rough: 0.6 },
     };
     if (style === 'hoodie') pal.topalt = top.alt;
-    const list = [...parts('head'), ...parts('skin/hands'), ...parts('skin/neck'), ...parts('shoe')];
+    const list = [...parts('head'), ...parts('skin/hands'), ...parts('skin/neck'), ...parts(race ? 'shoe/race' : 'shoe')];
+    if (race) list.push(...parts('shoe/' + shoe.style));
     if (style !== 'hoodie' && style !== 'melayu') list.push(...parts('skin/arms'));
     if (legs !== 'long') list.push(...parts('skin/legs'));
-    if (style !== 'melayu') list.push(...parts(style === 'hoodie' || style === 'vest' ? 'bagwide' : 'bag'));
+    if (this.pack && style !== 'melayu') list.push(...parts(style === 'hoodie' || style === 'vest' ? 'bagwide' : 'bag'));
     list.push(...parts(hat.style === 'none' || hat.style === 'headphones' ? 'hair/boy' : 'hair/under'));
     if (hat.style !== 'none') list.push(...parts('hat/' + hat.style));
     const cut = style === 'stripes' ? 'jersey' : style === 'batik' || top.id === 'sekolah' ? 'shirt' : style === 'plain' ? 'tee' : style;
@@ -89,6 +98,7 @@ export class Humanoid {
   animate(pose: Pose, dt: number, t: number, speed = 0, steer = 0, k = 0) {
     this.phase = (this.phase + dt * stride(pose, speed)) % TAU;
     const { g, lam } = poseRig(pose, t, this.phase, speed, steer, k), r = this.r;
+    if (this.brolly?.visible) reach(g, false, HOLD.x, HOLD.y, HOLD.z, 0.6, 1, 0.3);
     for (const key in g) r[key as keyof Rig] = damp(r[key as keyof Rig], g[key as keyof Rig], lam, dt);
     this.squash = damp(this.squash, 1, 12, dt);
     this.body.scale.set(1 / Math.sqrt(this.squash), this.squash, 1 / Math.sqrt(this.squash));

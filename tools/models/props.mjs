@@ -1,4 +1,5 @@
 /** Things people hold, ride and kick in the activities, sculpted with the same kit as the characters. Forward is +z. */
+import { MORE } from './more.mjs';
 import { ball, both, box, carve, cut, egg, grow, limb, melt, mesh, ring } from './sdf.mjs';
 
 const { abs, cos, hypot, max, min, sin, sqrt, PI } = Math;
@@ -98,13 +99,13 @@ const RODA = [
   ['rim', 0xb7bfc7, 0.25, 0.0085, (x, y, z) => { const d = hypot(y, z), a = Math.atan2(y, z), q = a - Math.round(a / (PI / 2.5)) * (PI / 2.5); return max(max(d - 0.066, abs(x) - 0.017 - 0.006 * max(0, 1 - d / 0.04)), 0.0125 - hypot(d * cos(q) - 0.044, d * sin(q))); }],
 ];
 
-export const PROPS = { skuter: SKUTER, depan: DEPAN, roda: RODA, labu: LABU, congkak: CONGKAK, itik: ITIK, gitar: GITAR, angsa: ANGSA, raga: RAGA, gasing: GASING, kompang: KOMPANG };
+export const PROPS = { skuter: SKUTER, depan: DEPAN, roda: RODA, labu: LABU, congkak: CONGKAK, itik: ITIK, gitar: GITAR, angsa: ANGSA, raga: RAGA, gasing: GASING, kompang: KOMPANG, ...MORE };
 const bounds = (f, h) => {
   const lo = [9, 9, 9], hi = [-9, -9, -9], S = [1.2, 2.3, 2.1], s = h * 2.2;
   // Coarse scan first, wide enough that thin parts are not missed
   const n = 46;
   for (let i = 0; i <= n; i++) for (let j = 0; j <= n; j++) for (let k = 0; k <= n; k++) {
-    const p = [(i / n) * 2 - 1, (j / n) * 1.12 - 0.12, (k / n) * 2 - 1].map((v, c) => v * S[c]), d = f(...p);
+    const p = [(i / n) * 2 - 1, (j / n) * 1.3 - 0.3, (k / n) * 2 - 1].map((v, c) => v * S[c]), d = f(...p);
     if (d < 0.09) p.forEach((v, c) => { lo[c] = min(lo[c], v - d - s); hi[c] = max(hi[c], v + d + s); });
   }
   return [lo, hi];

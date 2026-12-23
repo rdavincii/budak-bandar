@@ -15,7 +15,8 @@ export const H_NAMES = ['Jalan Raja Muda', 'Jalan Raja Abdullah', 'Jalan Ampang'
 
 export type Kind =
   | 'klcc' | 'saloma' | 'kampung' | 'skate' | 'kltower' | 'dataran' | 'jamek' | 'alor' | 'pavilion' | 'pasarseni'
-  | 'petaling' | 'm118' | 'bts' | 'trx' | 'stadium' | 'tasik' | 'kart' | 'shops' | 'office' | 'condo';
+  | 'petaling' | 'm118' | 'bts' | 'trx' | 'stadium' | 'tasik' | 'kart' | 'shops' | 'office' | 'condo'
+  | 'batu' | 'chowkit' | 'malam' | 'centre' | 'negara' | 'muzium';
 
 export interface Block {
   id: number;
@@ -35,12 +36,12 @@ export interface Block {
 }
 
 const DEF: [Kind, string, number, number, number?, number?][] = [
-  ['condo', 'Segambut', 0, 0], ['shops', 'Chow Kit', 1, 0], ['kampung', 'Kampung Baru', 2, 0], ['saloma', 'Saloma Link', 3, 0], ['klcc', 'KLCC', 4, 0, 2, 2], ['condo', 'Ampang Hilir', 6, 0],
+  ['batu', 'Batu Caves', 0, 0], ['chowkit', 'Chow Kit', 1, 0], ['kampung', 'Kampung Baru', 2, 0], ['saloma', 'Saloma Link', 3, 0], ['klcc', 'KLCC', 4, 0, 2, 2], ['condo', 'Ampang Hilir', 6, 0],
   ['shops', 'Jalan Ipoh', 0, 1], ['office', 'Jalan Raja Laut', 1, 1], ['office', 'Dang Wangi', 2, 1], ['skate', 'Taman Skate Bandar', 3, 1], ['condo', 'Embassy Row', 6, 1],
-  ['shops', 'Little India', 0, 2], ['shops', 'Jalan Masjid India', 1, 2], ['kltower', 'Bukit Nanas', 2, 2], ['office', 'Raja Chulan', 3, 2], ['office', 'P. Ramlee', 4, 2], ['office', 'Conlay', 5, 2], ['condo', 'U-Thant', 6, 2],
+  ['shops', 'Little India', 0, 2], ['malam', 'Jalan Masjid India', 1, 2], ['kltower', 'Bukit Nanas', 2, 2], ['office', 'Raja Chulan', 3, 2], ['office', 'P. Ramlee', 4, 2], ['centre', 'Aquaria KLCC', 5, 2], ['condo', 'U-Thant', 6, 2],
   ['dataran', 'Dataran Merdeka', 0, 3], ['jamek', 'Masjid Jamek', 1, 3], ['shops', 'Lebuh Ampang', 2, 3], ['alor', 'Jalan Alor', 3, 3], ['pavilion', 'Bukit Bintang', 4, 3], ['shops', 'Changkat', 5, 3], ['condo', 'Kampung Pandan', 6, 3],
   ['pasarseni', 'Pasar Seni', 0, 4], ['petaling', 'Petaling Street', 1, 4], ['m118', 'Merdeka 118', 2, 4], ['shops', 'Pudu', 3, 4], ['bts', 'Imbi', 4, 4], ['trx', 'Tun Razak Exchange', 5, 4, 2, 1],
-  ['tasik', 'Taman Tasik Perdana', 0, 5], ['stadium', 'Stadium Merdeka', 1, 5], ['shops', 'Kampung Attap', 2, 5], ['condo', 'Loke Yew', 3, 5], ['office', 'Chan Sow Lin', 4, 5], ['kart', 'Litar Go-Kart KL', 5, 5, 2, 1],
+  ['tasik', 'Taman Botani Perdana', 0, 5], ['stadium', 'Stadium Merdeka', 1, 5], ['negara', 'Masjid Negara', 2, 5], ['muzium', 'Muzium Negara', 3, 5], ['office', 'Chan Sow Lin', 4, 5], ['kart', 'Litar Go-Kart KL', 5, 5, 2, 1],
 ];
 
 const cell: number[][] = Array.from({ length: 7 }, () => Array(6).fill(-1));
@@ -122,10 +123,17 @@ export const LANDMARKS: Landmark[] = [
   { id: 'petaling', name: 'Petaling Street', short: 'Petaling Street', fact: "KL's Chinatown, famous for its covered market street.", focus: [[-240, 8, 132], [-240, 8, 228], [-240, 7, 180]], max: 85 },
   { id: 'pasarseni', name: 'Pasar Seni', short: 'Pasar Seni', fact: 'Central Market began as a wet market in 1888 and now sells arts and crafts.', focus: [[-360, 9, 180], [-360, 9, 206]], max: 120 },
   { id: 'alor', name: 'Jalan Alor', short: 'Jalan Alor', fact: "KL's best known street-food strip comes alive after dark.", focus: [[-46, 7, 60], [46, 7, 60], [0, 5, 60]], max: 85 },
+  { id: 'batu', name: 'Batu Caves', short: 'Batu Caves', fact: '272 painted steps climb to a limestone cave that is 400 million years old. The golden statue is 42.7 metres tall.', focus: [[-345, 14, -286], [-360, 14, -306]], max: 170 },
+  { id: 'negara', name: 'Masjid Negara', short: 'Masjid Negara', fact: 'Opened in 1965. The blue roof is folded like an umbrella, and the minaret is 73 metres tall.', focus: [[-120, 16, 304], [-92, 44, 290]], max: 170 },
+  { id: 'muzium', name: 'Muzium Negara', short: 'Muzium Negara', fact: 'The national museum opened in 1963. Its roof follows a Malay palace, and murals of history run along both sides of the door.', focus: [[0, 12, 304], [0, 20, 306]], max: 130 },
+  { id: 'botani', name: 'Taman Botani Perdana', short: 'Taman Botani', fact: 'KL laid out this garden in 1888. The hibiscus, the national flower, has a whole hillside to itself.', focus: [[-360, 5, 332], [-318, 5, 318]], max: 75 },
+  { id: 'aquaria', name: 'Aquaria KLCC', short: 'Aquaria', fact: 'A 90-metre tunnel lets you walk under sharks and rays, right below the convention centre.', focus: [[240, 9, -98], [240, 14, -80]], max: 130 },
+  { id: 'chowkit', name: 'Pasar Chow Kit', short: 'Chow Kit', fact: 'The biggest wet market in KL. It wakes up long before the city does.', focus: [[-240, 9, -262], [-240, 7, -300]], max: 100 },
   { id: 'bts', name: 'Berjaya Times Square', short: 'Times Square', fact: 'This twin-tower mall has a roller coaster inside.', focus: [[120, 50, 180], [120, 18, 180]], max: 240 },
 ];
 
-export type SpotKind = 'food' | 'shop' | 'skate' | 'kart' | 'carfree' | 'rail' | 'bike' | 'scoot' | 'batik' | 'busk' | 'tawar' | 'raga' | 'terjun' | 'perahu' | 'tarik';
+export type SpotKind = 'food' | 'shop' | 'skate' | 'kart' | 'carfree' | 'rail' | 'bike' | 'scoot' | 'batik' | 'busk' | 'tawar' | 'raga' | 'terjun' | 'perahu' | 'tarik'
+  | 'club' | 'work' | 'home' | 'mart' | 'rest' | 'tangga' | 'roket' | 'akuarium' | 'muzium' | 'botani' | 'pasar' | 'damak';
 export interface Spot {
   id: string;
   kind: SpotKind;
@@ -134,6 +142,8 @@ export interface Spot {
   z: number;
   /** Which way the stand behind it faces. */
   a?: number;
+  /** Only there after dark. */
+  night?: boolean;
 }
 export const SPOTS: Spot[] = [
   { id: 'skate', kind: 'skate', name: 'Taman Skate Bandar', x: 40, z: -139 },
@@ -163,6 +173,31 @@ export const SPOTS: Spot[] = [
   { id: 'scoot4', kind: 'scoot', name: 'e-Skuter Pasar Seni', x: -309.8, z: 164, a: -Math.PI / 2 },
   { id: 'scoot5', kind: 'scoot', name: 'e-Skuter TRX', x: 250, z: 140.6, a: 0 },
   { id: 'scoot6', kind: 'scoot', name: 'e-Skuter Tasik Perdana', x: -330, z: 250.7, a: Math.PI },
+  { id: 'rumah', kind: 'home', name: 'Rumah', x: -20, z: 129.8 },
+  { id: 'serbaneka', kind: 'mart', name: 'Kedai Serbaneka Changkat', x: 262, z: 9.8 },
+  { id: 'serbaneka2', kind: 'mart', name: 'Kedai Serbaneka Ampang', x: 86, z: -109.6 },
+  { id: 'kelab-lari', kind: 'club', name: 'Kelab Lari KL', x: 196, z: -130.4, a: 0 },
+  { id: 'kelab-kayuh', kind: 'club', name: 'Geng Basikal Merdeka', x: -309.6, z: 16, a: Math.PI / 2 },
+  { id: 'kelab-papan', kind: 'club', name: 'Geng Papan Bandar', x: 8, z: -130.4, a: 0 },
+  { id: 'work-promoter', kind: 'work', name: 'Kerja Promoter', x: 153, z: 106, a: 0 },
+  { id: 'work-barista', kind: 'work', name: 'Kerja Barista', x: 120, z: -109.7, a: Math.PI },
+  { id: 'work-rider', kind: 'work', name: 'Kerja Rider', x: 26, z: -9.8, a: 0 },
+  { id: 'work-mamak', kind: 'work', name: 'Kerja Mamak', x: 92.5, z: 105.5, a: 0 },
+  { id: 'work-burger', kind: 'work', name: 'Kerja Burger', x: -88, z: -250.4, a: 0 },
+  { id: 'work-guide', kind: 'work', name: 'Kerja Pemandu Pelancong', x: -309.6, z: 46, a: Math.PI / 2 },
+  { id: 'tangga', kind: 'tangga', name: 'Tangga Batu Caves', x: -360, z: -270 },
+  { id: 'roket', kind: 'roket', name: 'Petrosains', x: 172, z: -214 },
+  { id: 'akuarium', kind: 'akuarium', name: 'Aquaria KLCC', x: 240, z: -104.6 },
+  { id: 'muzium', kind: 'muzium', name: 'Muzium Negara', x: 0, z: 268 },
+  { id: 'botani', kind: 'botani', name: 'Taman Botani', x: -344, z: 333 },
+  { id: 'rehat', kind: 'rest', name: 'Laman Masjid Negara', x: -146, z: 271.6 },
+  { id: 'pasar', kind: 'pasar', name: 'Senarai Pasar Chow Kit', x: -228, z: -262 },
+  { id: 'chowkit', kind: 'food', name: 'Gerai Chow Kit', x: -252, z: -262 },
+  { id: 'malam', kind: 'food', name: 'Pasar Malam', x: -237, z: -48, night: true },
+  { id: 'damak', kind: 'damak', name: 'Baling Damak', x: -243, z: -72, night: true },
+  { id: 'bike4', kind: 'bike', name: 'Sewa Basikal Batu Caves', x: -330, z: -250 },
+  { id: 'scoot7', kind: 'scoot', name: 'e-Skuter Masjid Negara', x: -92, z: 250.7, a: Math.PI },
+  { id: 'scoot8', kind: 'scoot', name: 'e-Skuter Batu Caves', x: -386, z: -250.7, a: 0 },
   ...STATIONS.map((s): Spot => ({ id: 'rail-' + s.id, kind: 'rail', name: 'Stesen ' + s.name, x: s.ex, z: s.ez })),
 ];
 

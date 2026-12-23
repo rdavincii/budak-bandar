@@ -176,7 +176,7 @@ function leafTexture() {
 }
 
 export type SignStyle = [bg: string, fg: string, font?: string];
-const SIGN_W = 256, SIGN_H = 64, COLS = 4, ROWS = 17;
+const SIGN_W = 256, SIGN_H = 64, COLS = 4;
 const SIGNS: Record<string, SignStyle> = {
   'KEDAI KOPI SIN HENG': ['#b3261e', '#ffe9a8'], 'RESTORAN MAMAK': ['#0b7a4b', '#ffffff'], 'NASI KANDAR': ['#f2b705', '#b3261e'], 'KLINIK KITA': ['#ffffff', '#0a6ebd'],
   'GUNTING RAMBUT': ['#1c3f94', '#ffffff'], 'DOBI EKSPRES': ['#19a7ce', '#ffffff'], 'RUNCIT ALI': ['#e2383f', '#ffffff'], 'TOMYAM KAMPUNG': ['#e85d04', '#fff3b0'],
@@ -194,8 +194,15 @@ const SIGNS: Record<string, SignStyle> = {
   'ELEKTRIK LIM': ['#0077b6', '#ffffff'], 'KEDAI KASUT': ['#6a040f', '#ffffff'], 'GAJET': ['#111111', '#00f5d4'], 'KARAOKE': ['#7209b7', '#ffffff'],
   'STUDIO BATIK': ['#7048e8', '#ffffff'], 'KRAF TANGAN': ['#8a4b14', '#ffe3bd'], 'KEDAI WAU': ['#c2185b', '#ffe600'], 'LABU SAYONG': ['#22262b', '#e8c35a'],
   'KL TOWER JUMP': ['#0d3b9e', '#ffc61a'], 'PERAHU ANGSA': ['#1b75bb', '#ffffff'], 'GELANGGANG RAGA': ['#0b7a4b', '#ffc61a'], 'KASTURI WALK': ['#7a4b2a', '#ffe9a8'],
-  'e-SKUTER': ['#4a22b8', '#ffffff'],
+  'e-SKUTER': ['#4a22b8', '#ffffff'], 'BATU CAVES': ['#7a0010', '#ffd35a'], 'PASAR CHOW KIT': ['#0b7a4b', '#ffffff'], 'AQUARIA KLCC': ['#0a4f93', '#9be7ff'],
+  'PUSAT KONVENSYEN': ['#22303c', '#ffffff'], 'MASJID NEGARA': ['#f5f1e6', '#1c6dab'], 'MUZIUM NEGARA': ['#5a3a24', '#ffd98a'], 'TAMAN BOTANI': ['#386641', '#fefae0'], 'PETROSAINS': ['#1d2a4b', '#ffb000'],
+  'PASAR MALAM': ['#8c1c4a', '#ffe600'], 'SERBANEKA 24 JAM': ['#f26522', '#ffffff'], 'RUMAH': ['#1f8a7c', '#ffffff'], 'KELAB LARI KL': ['#0b7a4b', '#ffc61a'], 'GENG BASIKAL': ['#0f7f90', '#ffffff'],
+  'GENG PAPAN': ['#14181f', '#ff7f11'], 'HAB RIDER': ['#0c7d34', '#ffffff'], 'PELANCONG': ['#1c4fa0', '#ffffff'], 'KOPI KAW': ['#4a2511', '#f8e1b7'], 'BURGER PANAS': ['#b71f28', '#ffd35a'],
+  'PROMOSI': ['#d6336c', '#ffffff'], 'BALING DAMAK': ['#1c3f94', '#ffe600'], 'AIR BALANG': ['#7209b7', '#ffffff'], 'PUTU BAMBU': ['#2d6a4f', '#fefae0'], 'BEBOLA SOTONG': ['#e85d04', '#ffffff'],
+  'SELAMAT HARI RAYA': ['#0b7a4b', '#ffd35a'], 'GONG XI FA CAI': ['#b3121f', '#ffd35a'], 'SELAMAT DEEPAVALI': ['#6a1b8c', '#ffd35a'], 'HARI MERDEKA': ['#010066', '#ffcc00'], 'SELAMAT TAHUN BARU': ['#0d3b66', '#ffffff'],
+  'PONDOK PENGAWAL': ['#1d3557', '#ffffff'], 'BLOK A': ['#1f8a7c', '#ffffff'], 'BLOK B': ['#b8420f', '#ffffff'], 'BLOK C': ['#5a2bd6', '#ffffff'],
 };
+const ROWS = Math.ceil(Object.keys(SIGNS).length / COLS);
 const signUV = new Map<string, [number, number, number, number]>();
 
 function signAtlas() {

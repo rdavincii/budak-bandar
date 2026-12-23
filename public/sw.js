@@ -1,5 +1,5 @@
 // Pages come from the network first so updates arrive; hashed assets and models come from the cache.
-const CACHE = 'budak-bandar-3';
+const CACHE = 'budak-bandar-4';
 const links = (t, re) => [...t.matchAll(re)].map((m) => m[1]);
 /** Store the page and everything it needs, so the game opens offline after one visit. */
 async function precache() {

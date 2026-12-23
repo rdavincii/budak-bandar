@@ -157,17 +157,29 @@ const WORLD_V: [string, string][] = [
   ['#include <begin_vertex>', '#include <begin_vertex>\nvWP = (modelMatrix * vec4(position, 1.)).xyz; vWN = normal; vDet = uv;'],
 ];
 
-const detU = { uDet: { value: null as THREE.Texture | null } };
+/** Rain on the ground: 0 dry, 1 streaming. */
+export const wetU = { uWet: { value: 0 } };
+const detU = { uDet: { value: null as THREE.Texture | null }, uWet: wetU.uWet, top: skyU.top, hor: skyU.hor, uNoise: skyU.uNoise, uT: skyU.uT };
 /** Vertex colour times the texture its surface number asks for, with broad patches so it never looks tiled. */
 export function detail<T extends THREE.Material>(m: T): T {
   detU.uDet.value ??= detailTexture();
   patch(m, 'detail', detU, WORLD_V, [
-    ['#include <common>', `#include <common>\nvarying vec3 vWP; varying vec3 vWN; varying vec2 vDet; uniform sampler2DArray uDet;\nconst float METRES[${METRES.length}] = float[${METRES.length}](${METRES.map((v) => v.toFixed(3)).join(',')});`],
+    ['#include <common>', `#include <common>\nvarying vec3 vWP; varying vec3 vWN; varying vec2 vDet; uniform sampler2DArray uDet; uniform float uWet, uT; uniform vec3 top, hor; uniform sampler2D uNoise;\nconst float METRES[${METRES.length}] = float[${METRES.length}](${METRES.map((v) => v.toFixed(3)).join(',')});`],
     ['#include <color_fragment>', `#include <color_fragment>
       int sid = int((1. - vColor.a) * 255. + .5);
       vec3 det = texture(uDet, vec3(vDet / METRES[sid], float(sid))).rgb * 2.;
       float broad = texture(uDet, vec3(vWP.xz / 47. + vWP.y * .021, 0.)).r * 2. - .985;
-      diffuseColor.rgb *= det * (1. + broad * (sid == 1 ? 3.4 : 1.7));`],
+      diffuseColor.rgb *= det * (1. + broad * (sid == 1 ? 3.4 : 1.7));
+      float damp = uWet > .01 && vWN.y > .9 ? uWet * smoothstep(1.2, .3, vWP.y) : 0., pud = damp > 0. ? damp * smoothstep(.5, .58, texture2D(uNoise, vWP.xz * .021).r * .7 + texture2D(uNoise, vWP.xz * .097).g * .3) : 0.;
+      diffuseColor.rgb *= 1. - .34 * damp - .16 * pud;`],
+    ['#include <opaque_fragment>', `
+      if (damp > 0.) {
+        vec3 vd = normalize(vWP - cameraPosition);
+        vec2 rip = (texture2D(uNoise, vWP.xz * .31 + uT * .03).rg - .5) * .22 * pud;
+        float up = clamp(-vd.y + rip.x, 0., 1.), fr = pow(1. - up, 5.);
+        outgoingLight = mix(outgoingLight, mix(hor, top, clamp(up * 1.7 + rip.y, 0., 1.)), min(.9, damp * (.05 + .5 * fr) + pud * (.16 + .6 * fr)));
+      }
+      #include <opaque_fragment>`],
   ]);
   return m;
 }

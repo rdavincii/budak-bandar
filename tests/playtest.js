@@ -16,6 +16,8 @@ export function hook() {
     g.input.x = pad.x;
     g.input.y = pad.y;
   };
+  g.world.rain.force = 0;
+  g.brief = g.party = 0;
   if (g.state === 'title') g.begin();
   g.menu.hide();
 }
@@ -35,7 +37,7 @@ export function run(sec, fn = () => {}) {
     tick();
     const p = g.player.pos;
     if (![p.x, p.y, p.z, g.player.speed, g.player.heading, g.camera.position.x, g.camera.position.y].every(Number.isFinite)) throw new Error('NaN at ' + JSON.stringify(g.debug()));
-    if (p.y < -0.5) throw new Error('Under the ground ' + JSON.stringify(g.debug()));
+    if (p.y < -0.5 && !g.act?.run.indoors) throw new Error('Under the ground ' + JSON.stringify(g.debug()));
   }
   return sec;
 }
@@ -53,10 +55,12 @@ const click = (sel) => {
   e.click();
 };
 const freshSave = () => {
-  Object.assign(g.save, { rm: 200, energy: 100, coins: [], photos: {}, medals: {}, best: {}, done: [], told: [] });
+  Object.assign(g.save, { rm: 200, energy: 100, health: 100, xp: 0, fit: { run: 0, ride: 0, skate: 0 }, bag: {}, clubs: {}, work: {}, coins: [], photos: {}, medals: {}, best: {}, done: [], told: [], owned: ['top:tee', 'head:none', 'low:jeans', 'shoe:kasut', 'board:maple', 'bike:sewa', 'kart:red'] });
   g.collected.clear();
+  g.world.rain.force = 0;
 };
 
+const need = (ok, what) => { if (!ok) throw new Error(what); };
 /* Can a walker get everywhere that matters? */
 let cells = null;
 export function flood() {
@@ -115,6 +119,7 @@ export async function photos() {
 }
 
 export function controls() {
+  freshSave();
   const p = g.player, r = {};
   p.setMode('walk');
   p.place(0, 0, 0);
@@ -122,20 +127,39 @@ export function controls() {
   g.sinceDrag = -99;
   pad.y = 1;
   run(1);
-  r.forwardIsNorthToSouth = p.pos.z > 4 && Math.abs(p.pos.x) < 1;
+  r.forwardIsNorthToSouth = p.pos.z > 3.2 && Math.abs(p.pos.x) < 1;
   p.place(0, 0, 0);
   pad.y = 0;
   pad.x = 1;
   run(1);
   // Looking along +z, the right of the screen is -x.
-  r.rightIsScreenRight = p.pos.x < -4;
+  r.rightIsScreenRight = p.pos.x < -3.2;
   stop();
   run(0.5);
   r.stops = p.speed === 0;
-  press('jump');
-  let top = 0;
-  run(1.2, () => void (top = Math.max(top, p.pos.y)));
-  r.jump = +top.toFixed(2);
+  // Tapping Lari: faster taps, faster pace, emptier lungs. Training lifts all of it.
+  const dash = (gap, sec) => {
+    p.place(-240, 0, Math.PI / 2);
+    g.yaw = Math.PI / 2;
+    p.stam = 999;
+    let n = 0, v = 0;
+    run(sec, (t) => {
+      aim(400, 0);
+      if (Math.floor(t / gap) !== n) (n = Math.floor(t / gap)), press('jump');
+      v = Math.max(v, p.speed);
+    });
+    return [+v.toFixed(1), Math.round(p.stam)];
+  };
+  p.setMode('walk');
+  r.jog = dash(0.42, 3);
+  r.sprint = dash(0.17, 3);
+  g.save.fit.run = 60;
+  run(0.1);
+  r.trained = dash(0.17, 3);
+  g.save.fit.run = 0;
+  stop();
+  run(4);
+  need(r.sprint[0] > r.jog[0] + 1 && r.trained[0] > r.sprint[0] + 0.8, 'Running faster does not work ' + JSON.stringify(r));
   for (const m of ['walk', 'skate', 'bike']) {
     p.setMode(m);
     p.place(-240, 0, Math.PI / 2);
@@ -159,19 +183,17 @@ export function skating() {
   p.onBail = () => (r.bails++, on[2]());
   p.setMode('skate');
   // Every flip on flat ground must land when started from an ollie.
-  for (const [x, y] of [[0, 1], [1, 0], [-1, 0], [0, -1], [0, 0]]) {
+  g.save.xp = 9000;
+  for (const f of ['up', 'right', 'left', 'down', 'ul', 'ur', 'dl', 'dr', 'tap']) {
     p.place(-240, 0, Math.PI / 2);
     g.yaw = Math.PI / 2;
-    pad.y = 1;
-    run(1.5);
-    pad.x = x;
-    pad.y = y;
-    press('trick');
-    run(0.1);
     pad.x = 0;
     pad.y = 1;
-    run(1.2);
+    run(1.5);
+    g.input.flick = f;
+    run(1.3);
   }
+  need(new Set(r.tricks).size >= 8, 'Tricks missing: ' + r.tricks.join());
   r.flat = r.tricks.splice(0).join(', ') + ` | bails ${r.bails}`;
   r.bails = 0;
   // Quarter pipe: does it launch, and does the skater come back into the park?
@@ -208,48 +230,111 @@ export function skating() {
   return r;
 }
 
-export async function carFree(mode) {
-  const p = g.player;
-  g.save.energy = 100;
-  g.startRun(mode);
-  await sleep(420);
-  let cp = g.run.cp, last = null;
-  const took = run(400, () => {
-    if (!g.run) return false;
-    cp = g.run.cp;
-    last = g.run.t;
-    // The gates run clockwise along the road centre line.
-    const C = [[60, -120], [60, 0], [60, 120], [-60, 120], [-180, 120], [-180, 0], [-180, -120], [-60, -120], [0, -120]][cp];
-    aim(C[0], C[1]);
+const Street = await import('/src/play/street.ts');
+const begin = async (make) => (g.menu.hide(), g.street && g.leaveStreet(), g.startStreet(make), await sleep(420), g.street);
+/** Runs or rides a course along its own guide line. */
+function follow(st, tap = 0.26, max = 400) {
+  let n = 0;
+  return run(max, (t) => {
+    if (g.street !== st || g.menu.open) return false;
+    aim(st.guide.aim.x, st.guide.aim.z);
+    if (g.player.mode === 'walk' && Math.floor(t / tap) !== n && ((n = Math.floor(t / tap)), g.player.stam > 16)) press('jump');
   });
-  stop();
-  const m = g.menu.el.querySelector('.result b')?.textContent, menu = g.menu.el.dataset.title;
-  if (g.menu.open) click('[data-do=done]');
-  g.run = null;
-  p.setMode('walk');
-  return { took: +took.toFixed(1), time: last?.toFixed(1), menu, m };
 }
-
+const outcome = () => {
+  const m = { menu: g.menu.el.dataset.title, text: g.menu.el.querySelector('.body')?.innerText.replace(/\s+/g, ' ').slice(0, 110), open: g.menu.open };
+  g.menu.hide();
+  g.player.setMode('walk');
+  return m;
+};
+export async function carFree(mode = 'walk') {
+  freshSave();
+  const st = await begin(() => new Street.CarFree(g, mode)), took = follow(st);
+  stop();
+  const o = { took: +took.toFixed(1), time: st.t.toFixed(1), ...outcome() };
+  need(o.open, 'Car Free Morning never finished');
+  return o;
+}
 export async function jam(every = 1.5) {
-  g.startJam();
-  await sleep(420);
-  const p = g.player, pay = p.onBank;
-  let next = 0, score = 0;
-  g.save.medals = {};
-  p.onBank = (s, n) => (pay(s, n), g.jam && (score = g.jam.score));
+  freshSave();
+  const st = await begin(() => new Street.Jam(g)), p = g.player;
+  let next = 0;
   run(90, (t) => {
-    if (!g.jam) return false;
-    score = Math.max(score, g.jam.score);
-    // A clumsy beginner: ride circles and tap trick every second and a half.
+    if (g.street !== st) return false;
+    // A clumsy beginner: ride circles and flick a trick every second and a half.
     aim(Math.sin(t * 0.32) * 26, -180 + Math.cos(t * 0.32) * 26);
-    if (t > next && p.grounded && p.speed > 4) (next = t + every), press('trick');
+    if (t > next && p.grounded && p.speed > 4) (next = t + every), (g.input.flick = ['up', 'left', 'right'][Math.floor(t) % 3]);
   });
   stop();
-  p.onBank = pay;
-  const o = { score, medal: g.save.medals.jam ?? 0, menu: g.menu.el.dataset.title, open: g.menu.open };
-  if (g.menu.open) click('[data-do=done]');
-  g.jam = null;
-  p.setMode('walk');
+  const o = { score: st.score, medal: g.save.medals.jam ?? 0, ...outcome() };
+  need(o.open && o.score > 0, 'The jam went wrong ' + JSON.stringify(o));
+  return o;
+}
+/** Every club: too weak to join, then every session played to its end. */
+export async function clubs() {
+  const C = await import('/src/play/clubs.ts'), out = [];
+  freshSave();
+  for (const c of C.CLUB_LIST) {
+    g.save.fit[c.skill] = 45;
+    C.join(g.save, c.id);
+    for (const q of c.sessions) {
+      const st = await begin(() => (q.kind === 'race' ? new Street.ClubRace(g, c, q) : q.kind === 'line' ? new Street.BestLine(g, c, q) : new Street.CopyMe(g, c, q)));
+      if (q.kind === 'race') follow(st, 0.24, 300);
+      else run(300, (t, i) => {
+        if (g.street !== st || g.menu.open) return false;
+        aim(Math.sin(t * 0.32) * 24, -180 + Math.cos(t * 0.32) * 24);
+        if (i % 75 === 0 && (q.kind === 'line' || t < 70)) g.input.flick = ['up', 'left', 'right', 'down', 'ul', 'ur', 'dl', 'dr'][(i / 75) % 8];
+      });
+      stop();
+      const o = outcome();
+      need(o.open, q.id + ' never finished');
+      out.push(q.id + ': ' + o.text);
+    }
+  }
+  return out;
+}
+/** Food rider: every order picked up and handed over, in the evening jam. */
+export async function rider(race = false) {
+  await import('/tests/look.js');
+  // This very copy of the module: a second one would hold the thumb stick of nobody
+  window.T = await import(/* @vite-ignore */ import.meta.url);
+  window.g = g;
+  freshSave();
+  g.world.sky.setTime(1, 17.4);
+  const st = await begin(() => new Street.Rider(g, race)), log = [];
+  run(3);
+  for (let i = 0; i < 6 && g.street === st; i++) {
+    const a = window.weave(150, () => st.loaded), b = window.weave(170, () => !!st.use());
+    aim(g.player.pos.x, g.player.pos.z, 0);
+    stop();
+    log.push(`${st.order.to.name} ${a.toFixed(0)}+${b.toFixed(0)} s, left ${st.left.toFixed(0)}, food ${st.food}`);
+    need(st.use(), `Never reached the drop: ${log.join('; ')} at ${g.player.pos.x.toFixed()},${g.player.pos.z.toFixed()} ${g.player.mode} loaded ${st.loaded}`);
+    run(0.4);
+    press('use');
+    run(1.2);
+  }
+  await sleep(900);
+  const o = outcome();
+  need(o.open, 'The shift never ended');
+  return { log, ...o, health: Math.round(g.save.health) };
+}
+/** Tour guide: walk there slowly with three visitors, answer everything right. */
+export async function tour() {
+  freshSave();
+  g.world.sky.setTime(1, 10);
+  const st = await begin(() => new Street.Tour(g)), seen = [];
+  run(700, () => {
+    if (g.street !== st || g.menu.open) return false;
+    if (st.ask) {
+      if (!st.ask.wait) seen.push(st.stops[st.stop_].l.id), st.answer(st.ask.order.indexOf(0));
+      return void stop();
+    }
+    const to = st.aim(), q = g.line && Math.hypot(to.x - g.player.pos.x, to.z - g.player.pos.z) > 15 ? g.line.g.aim : to;
+    aim(q.x, q.z, 0.75);
+  });
+  stop();
+  const o = { seen, ...outcome() };
+  need(seen.length === 3 && o.open, 'Tour stopped early ' + JSON.stringify(o));
   return o;
 }
 
@@ -310,8 +395,12 @@ export async function rail() {
 
 export async function errands() {
   const out = [];
+  freshSave();
   g.save.rm = 500;
+  g.save.health = 60;
   for (const s of layout.SPOTS.filter((q) => ['food', 'shop', 'bike'].includes(q.kind))) {
+    g.save.energy = 30;
+    g.world.sky.setTime(1, s.night ? 20.5 : 12);
     g.player.setMode('walk');
     g.player.place(s.x, s.z, 0);
     run(0.2);
@@ -322,7 +411,8 @@ export async function errands() {
       continue;
     }
     const items = g.menu.el.querySelectorAll('.menu li, .racks > *').length, before = g.save.rm;
-    click(s.kind === 'food' ? '[data-do=eat]' : '[data-do=buy]:not([disabled])');
+    need(g.menu.open, 'Nothing to order at ' + s.id);
+    click(s.kind === 'food' ? '[data-do=eat]:not([disabled]), [data-do=buy]:not([disabled])' : '[data-do=buy]:not([disabled])');
     out.push(`${s.id}: ${items} items, spent ${(before - g.save.rm).toFixed(2)}`);
     g.menu.hide();
     run(0.5);
@@ -374,16 +464,17 @@ export async function step(name, ...a) {
     return { [name]: 'FAILED ' + e.message + ' ' + (e.stack ?? '').split('\n')[1] };
   }
 }
-export const tests = { controls, reach, photos, skating, carFree, jam, kart, rail, errands, fuzz };
+export const tests = { controls, reach, photos, skating, carFree, jam, kart, rail, errands, fuzz, clubs, tour, rider };
 export async function all() {
   hook();
   freshSave();
   const out = [];
-  for (const n of ['controls', 'reach', 'skating', 'errands', 'rail', 'jam', 'kart']) out.push(await step(n));
+  for (const n of ['controls', 'reach', 'skating', 'errands', 'rail', 'jam', 'kart', 'clubs', 'tour']) out.push(await step(n));
+  for (const race of [false, true]) out.push(await step('rider', race));
   for (const m of ['walk', 'skate', 'bike']) out.push(await step('carFree', m));
   out.push(await step('photos'), await step('daily'), await step('touch'), await step('fuzz', 4));
   out.push(await step('boost'), await step('scooter'), await step('sights'));
-  return out.concat(await fresh7());
+  return out.concat(await shifts(), await fresh7());
 }
 /** Trace of the quarter pipe line, to see what the skater does. */
 export function pipe(sec = 14) {
@@ -464,7 +555,7 @@ export function touch() {
   const turned = document.body.classList.contains('turned'), flip = document.body.classList.contains('flip'), by = ([x, y], dx, dy) => (flip ? [x + dy, y - dx] : turned ? [x - dy, y + dx] : [x + dx, y + dy]);
   const p = g.player, r = { turned }, st = $('#stick'), s0 = mid(st), [sx, sy] = s0;
   g.menu.hide();
-  g.run = g.jam = null;
+  g.street && g.leaveStreet();
   p.setMode('walk');
   frames(2);
   // Is anything sitting on top of the controls?
@@ -529,7 +620,7 @@ export function touch() {
 tests.touch = touch;
 /** Daily jobs: three a day, paid once, and a streak that grows, wraps and resets. */
 export async function daily() {
-  const D = await import('/src/play/daily.ts'), s = { day: D.noDay() }, at = (d) => new Date(2026, 0, d, 9), r = {};
+  const D = await import('/src/play/daily.ts'), s = { day: D.noDay(), clubs: {} }, at = (d) => new Date(2026, 0, d, 9), r = {};
   r.bonuses = [1, 1, 2, 3, 4, 5, 6, 7, 8, 11].map((d) => D.openDay(s, at(d))).join();
   if (r.bonuses !== '5,0,5,8,8,10,10,25,5,5') throw new Error('Bonuses ' + r.bonuses);
   r.jobs = s.day.jobs.join();
@@ -751,66 +842,122 @@ export async function fresh7() {
   return out;
 }
 
+/* ------------------------------------------------ Part-time shifts, sights and stalls added with the growing-up update */
+/** Plays one of them well enough, or just stands there, right to the results. */
+export async function shift(kind, idle = false) {
+  const btn = (k) => g.act.run.tap(k);
+  const D = {
+    barista: (a) => {
+      if (a.serve > 0) return void (a.down = null);
+      const lv = a.mix.at(-1)?.[1] ?? 0, i = a.drink.mix.findIndex((q) => q[1] - 0.02 > lv);
+      if (i < 0) return (a.down = null), a.mix.length && a.serve <= 0 && press('jump');
+      if (a.down !== a.drink.mix[i][0]) (a.down = a.drink.mix[i][0]), a.tap(a.down);
+    },
+    burger: (a, t, i) => {
+      if (a.grill.some((q) => q.side === 0 && q.t > 2.5)) press('jump');
+      if (i % 24 || a.gone > 0) return;
+      const n = a.want[a.stack.length];
+      if (n && (n !== 'daging' || a.grill.some((q) => q.side === 1 && q.t > 2.5))) btn(n);
+    },
+    mamak: (a, t, i) => void (i % 40 === 0 && a.phase === 'serve' && a.calls[a.now] && a.calls[a.now].ok === undefined && btn(a.el.querySelectorAll('.dk [data-k]')[a.calls[a.now].dish].dataset.k)),
+    promoter: (a, t, i) => {
+      const q = a.pax.filter((p) => p.live && !p.got && p.mood !== 'laju' && p.x > 0.2 && p.x < 4.5).sort((x, y) => x.x - y.x)[0];
+      pad.x = q && q.lane !== a.lane && i % 12 < 6 ? Math.sign(q.lane - a.lane) : 0;
+      if (q && q.lane === a.lane && q.x < 1.2 && i % 8 === 0) press('jump');
+    },
+    tangga: (a, t, i) => {
+      const bad = (l) => a.monkeys.some((m) => !m.hit && m.lane === l && m.n > a.n - 1 && m.n < a.n + 14);
+      if (a.stam > 26 && a.v < 11) i % 12 === 0 ? g.input.press('jump') : i % 12 === 6 && g.input.release('jump');
+      else if (i % 12 === 0) g.input.press('jump');
+      const to = bad(a.lane) ? [a.lane - 1, a.lane + 1].find((l) => l >= 0 && l < 4 && !bad(l)) : undefined;
+      pad.x = to !== undefined && i % 14 < 7 ? to - a.lane : 0;
+    },
+    roket: (a, t, i) => {
+      a.water = 0.34;
+      if (a.phase === 'fly') return void (pad.x = Math.max(-1, Math.min(1, -(a.tilt * 3 + a.drift))));
+      pad.x = 0;
+      if (a.phase === 'fill' && i % 10 === 0) press(a.air > 8 ? 'mode' : 'jump');
+    },
+    akuarium: (a, t, i) => {
+      if (i % 30) return;
+      for (const f of a.sea.filter((q) => q.k === a.want)) {
+        const q = a.at(...f.m.position.toArray());
+        if (q.front && q.x > 60 && q.x < 780 && q.y > 60 && q.y < 340) return a.poke(q.x, q.y);
+      }
+    },
+    muzium: (a, t, i) => void (i % 100 === 0 && btn('0')),
+    pasar: (a, t, i) => {
+      const n = i % 45 === 0 && a.phase === 'find' && a.list.find((q) => !q.ok);
+      if (!n) return;
+      const b = a.bins[a.order.indexOf(n.i)].g.position, q = a.at(b.x, b.y + 0.1, b.z);
+      a.poke(q.x, q.y);
+    },
+    damak: (a, t, i) => {
+      const b = a.bal.filter((q) => !q.pop).sort((x, y) => Math.hypot(x.u - a.aimU, x.v - a.aimV) - Math.hypot(y.u - a.aimU, y.v - a.aimV))[0];
+      if (!b) return;
+      pad.x = Math.max(-1, Math.min(1, (b.u - a.aimU) * 2));
+      pad.y = Math.max(-1, Math.min(1, (b.v - a.aimV) * 2));
+      if (Math.hypot(b.u - a.aimU, b.v - a.aimV) < 0.1 && a.wait <= 0) press('jump');
+    },
+  }[kind];
+  freshSave();
+  const r = await perform(kind, undefined, idle ? () => {} : D, 260);
+  g.input.release('jump');
+  stop();
+  return { ...r, rm: +(g.save.rm - 200).toFixed(2), xp: Math.round(g.save.xp) };
+}
+export async function shifts() {
+  hook();
+  const out = [];
+  for (const k of ['barista', 'burger', 'mamak', 'promoter', 'tangga', 'roket', 'akuarium', 'muzium', 'pasar', 'damak']) out.push(await step('shift', k), await step('shift', k, true));
+  return out;
+}
+Object.assign(tests, { shift, shifts });
+
 /* ------------------------------------------------ Boost, e-skuter, slow train and landscape lock */
 const label = () => (document.querySelector('#use').hidden ? null : document.querySelector('#use span').textContent);
-const need = (ok, what) => { if (!ok) throw new Error(what); };
 /** Skate boost: faster for a moment, then a wait, and never anywhere but on the board. */
 export function boost() {
-  const p = g.player, r = {}, btn = document.querySelector('.pb.e'), word = () => btn.querySelector('small').textContent;
-  g.save.energy = 100;
+  const p = g.player, r = {}, btn = document.querySelector('.pb.e'), clear = () => g.world.traffic.clear(p.pos.x, p.pos.z, 60), go = (sec, fn) => run(sec, (t) => (clear(), aim(p.pos.x + 60, 0), fn?.(t)));
+  g.save.energy = g.save.health = 100;
   p.setMode('walk');
   p.place(-240, 0, Math.PI / 2);
   g.yaw = Math.PI / 2;
   run(0.1);
   need(btn.hidden, 'Boost shows while walking');
-  press('rush');
-  run(0.2);
-  need(p.rush === 0, 'Boost works while walking');
   p.setMode('skate');
   p.place(-290, 0, Math.PI / 2);
-  pad.y = 1;
-  run(2.5);
-  need(!btn.hidden && word() === 'Boost', 'Boost not offered on the board');
+  go(2.5);
+  need(!btn.hidden, 'Boost not offered on the board');
   r.cruise = +p.speed.toFixed(1);
-  press('rush');
-  let top = 0, on = 0, wait = 0, again = 0;
-  run(12, (t) => {
-    top = Math.max(top, p.speed);
-    if (p.rush > 0) on += DT;
-    else if (p.rest > 0) wait += DT;
-    if (t > 3 && t < 6) press('rush');
-    if (t > 3 && p.rush > 0) again++;
-    if (p.pos.x > 250) p.pos.x = -290;
-    return p.rest <= 0 && p.rush <= 0 && t > 1 ? false : undefined;
-  });
-  Object.assign(r, { top: +top.toFixed(1), burst: +on.toFixed(1), wait: +wait.toFixed(1), word: word() });
-  need(top > r.cruise * 1.35, 'Boost is not faster');
-  need(!again, 'Boost ignored its wait');
-  // Asked for in the air, it goes off on landing.
+  g.input.press('rush');
+  let burn = 0;
+  go(6, () => void (p.rush && (burn += DT)));
+  r.burn = +burn.toFixed(1);
+  need(burn > 1.5 && burn < 5 && !p.rush, 'The tank never empties: ' + burn);
+  g.input.release('rush');
   p.place(-290, 0, Math.PI / 2);
-  run(1);
-  press('jump');
-  run(0.2);
-  press('rush');
-  run(0.05);
-  need(p.rush === 0 && !p.grounded, 'Boost went off in the air');
-  run(0.7);
-  need(p.rush > 0, 'Boost lost when asked for in the air');
-  // With no thumb on the stick it still runs straight on.
-  p.place(-290, 0, Math.PI / 2);
+  go(5);
+  // Hold, let go, hold again: works both times, and rests in between
+  g.input.press('rush');
+  go(0.8);
+  r.top = +p.speed.toFixed(1);
+  need(p.rush && r.top > r.cruise * 1.3, 'Boost is not faster ' + JSON.stringify(r));
+  g.input.release('rush');
+  go(0.3);
+  need(!p.rush, 'Boost runs on after letting go');
+  g.input.press('rush');
+  go(0.3);
+  need(p.rush, 'Boost refuses a second hold');
+  g.input.release('rush');
   stop();
-  run(0.3);
-  press('rush');
-  run(1);
-  r.fromStill = +p.speed.toFixed(1);
-  need(p.speed > 10, 'Boost does nothing from a standstill');
   p.setMode('walk');
   return r;
 }
 /** Every e-skuter stand: rent, ride, park, find it again, hand it back. */
 export async function scooter() {
   const p = g.player, out = [], stands = layout.SPOTS.filter((s) => s.kind === 'scoot');
-  g.run = g.jam = null;
+  g.street && g.leaveStreet();
   for (const s of stands) {
     p.setMode('walk');
     g.save.rm = 20;
@@ -850,10 +997,9 @@ export async function scooter() {
   need(p.mode === 'scoot' && !g.parked && g.save.rm === rmNow, 'Did not get back on');
   // Starting an activity leaves it standing outside.
   g.save.energy = 100;
-  g.startJam();
-  await sleep(420);
+  await begin(() => new Street.Jam(g));
   need(p.mode === 'skate' && g.parked, 'Lost the scooter to the jam');
-  g.jam = null;
+  g.leaveStreet();
   g.hud.count('');
   p.setMode('walk');
   p.place(g.parked.x, g.parked.z, 0);

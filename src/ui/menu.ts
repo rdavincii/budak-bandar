@@ -3,9 +3,11 @@ import { owns } from '../core/save';
 import { BONUS, jobsOf } from '../play/daily';
 import { fmtTime } from '../core/util';
 import { ACTIVITIES, GOALS, JAM_TARGET, MEDAL_KEYS, MEDALS, RUN_TARGET } from '../play/goals';
-import { CATALOG, Food, Slot, SLOT_NAMES } from '../play/items';
-import { LANDMARKS, SPOTS, STATIONS } from '../world/layout';
-import { SPOT_COLORS } from '../world/world';
+import { CLUBS } from '../play/clubs';
+import { has as hasKey, lvOf, titleOf, unlockLv } from '../play/growth';
+import { TRICKS } from '../play/player';
+import { CATALOG, Slot, SLOT_NAMES } from '../play/items';
+import { LANDMARKS, STATIONS } from '../world/layout';
 import { icon } from './icons';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -72,7 +74,8 @@ export const pauseBody = (s: SaveData, activity: string | null) => {
     <button data-do="map">${icon('map')}<b>City map</b></button>
     <button data-do="acts">${icon('trophy')}<b>Activities</b><small>${won} of ${MEDAL_KEYS.length} medals</small></button>
     <button data-do="goals">${icon('flag')}<b>Missions</b><small>${s.done.length} of ${GOALS.length}</small></button>
-    <button data-do="jobs">${icon('list')}<b>Today's jobs</b><small>${s.day.paid.length} of ${jobs.length}</small></button>
+    <button data-do="me">${icon('selfie')}<b>Profile</b><small>${titleOf(lvOf(s))}</small></button>
+    <button data-do="jobs">${icon('list')}<b>Today's tasks</b><small>${s.day.paid.length} of ${jobs.length}</small></button>
     <button data-do="album">${icon('album')}<b>Photo album</b><small>${Object.keys(s.photos).length} of ${LANDMARKS.length}</small></button>
     <button data-do="wear">${icon('shirt')}<b>Wardrobe</b></button>
     <button data-do="settings">${icon('gear')}<b>Settings</b></button>
@@ -94,7 +97,7 @@ const jobList = (s: SaveData) => `<ul class="goals">${jobsOf(s).map((j) => {
   const n = s.day.n[j.id] ?? 0, ok = s.day.paid.includes(j.id);
   return `<li class="${ok ? 'ok' : ''}"><i>${ok ? icon('check') : icon('list')}</i><div><b>${j.title}</b><span class="track"><i style="width:${Math.round((n / j.n) * 100)}%"></i></span></div><span>${Math.floor(n).toLocaleString()} of ${j.n.toLocaleString()}${j.unit ?? ''}</span><strong>${rm(j.rm)}</strong></li>`;
 }).join('')}</ul>`;
-export const jobsBody = (s: SaveData) => `<p>Three new jobs every day. The money goes straight to your wallet.</p>${jobList(s)}`;
+export const jobsBody = (s: SaveData) => `<p>Three new tasks every day. The money goes straight to your wallet.</p>${jobList(s)}`;
 export const dailyBody = (s: SaveData) => `<div class="week">${BONUS.map((n, i) => `<div class="${i + 1 < s.day.streak ? 'got' : i + 1 === s.day.streak ? 'now' : ''}">Day ${i + 1}<b>RM ${n}</b></div>`).join('')}</div>${jobList(s)}`;
 
 export const albumBody = (s: SaveData) => `<div class="album">${LANDMARKS.map((l) => {
@@ -106,23 +109,20 @@ export const viewBody = (s: SaveData, id: string) => {
   return `<figure class="big"><img src="${s.photos[id]}" alt="${esc(l.name)}" /><figcaption>${esc(l.fact)}</figcaption></figure>`;
 };
 
-export const foodBody = (menu: Food[], s: SaveData) => `<ul class="menu">${menu.map((f, i) => `
-  <li><div><b>${f.name}</b><span>${f.desc}</span><em>${icon('bolt')}+${f.energy}${f.boost ? ` and speed boost` : ''}</em></div>
-  <button class="btn" data-do="eat" data-i="${i}" ${s.rm < f.price ? 'disabled' : ''}>${rm(f.price)}</button></li>`).join('')}</ul>`;
-
 const swatch = (it: { id: string; main?: number; col?: number; alt?: number; style?: string }, img = '') => {
   if (img) return `<i class="swatch" style="background:center/cover url(${img})"></i>`;
   const a = hex(it.main ?? it.col ?? 0x59636b), b = hex(it.alt ?? it.main ?? it.col ?? 0x59636b);
   const bg = it.id === 'none' ? 'repeating-linear-gradient(45deg,#59636b 0 3px,transparent 3px 8px)' : it.style === 'stripes' ? `repeating-linear-gradient(90deg,${a} 0 9px,${b} 9px 15px)` : it.style === 'batik' ? `radial-gradient(${b} 24%,transparent 27%) 0 0/12px 12px,${a}` : `linear-gradient(135deg,${a} 62%,${b} 62%)`;
   return `<i class="swatch" style="background:${bg}"></i>`;
 };
-export const wearBody = (s: SaveData, slot: Slot, shop: boolean, own = '') => `
+export const wearBody = (s: SaveData, slot: Slot, shop: boolean, own = '', shot: (id: string) => string | null = () => null) => `
   <nav class="tabs">${(Object.keys(CATALOG) as Slot[]).map((k) => `<button data-do="tab" data-slot="${k}" aria-pressed="${k === slot}">${SLOT_NAMES[k]}</button>`).join('')}</nav>
   <div class="racks">${CATALOG[slot].map((it) => {
-    const has = owns(s, slot, it.id), on = s.wear[slot] === it.id;
+    const has = owns(s, slot, it.id), on = s.wear[slot] === it.id, club = 'club' in it && it.club ? CLUBS[it.club] : null, img = slot === 'shoe' || slot === 'bike' ? shot(it.id) : null, look = img ? `<img class="shot" src="${img}" alt=""/>` : swatch(it, 'made' in it ? own : '');
+    if (!has && club) return `<div class="item lock">${look}<b>${it.name}</b><small>${icon('lock')}${club.award} only, from ${club.captain.name}</small></div>`;
     if (!has && 'made' in it) return `<div class="item lock">${swatch(it)}<b>${it.name}</b><small>${icon('brush')}Paint it at Pasar Seni</small></div>`;
-    if (!has && !shop) return `<div class="item lock">${swatch(it)}<b>${it.name}</b><small>${icon('lock')}At Kedai Bundle</small></div>`;
-    return `<button class="item ${on ? 'on' : ''}" data-do="${has ? 'put' : 'buy'}" data-id="${it.id}" ${!has && s.rm < it.price ? 'disabled' : ''}>${swatch(it, 'made' in it ? own : '')}<b>${it.name}</b><small>${on ? 'Wearing' : has ? 'Put on' : rm(it.price)}</small></button>`;
+    if (!has && !shop) return `<div class="item lock">${look}<b>${it.name}</b><small>${icon('lock')}At Kedai Bundle</small></div>`;
+    return `<button class="item ${on ? 'on' : ''}" data-do="${has ? 'put' : 'buy'}" data-id="${it.id}" ${!has && s.rm < it.price ? 'disabled' : ''}>${look}<b>${it.name}</b><small>${on ? 'In use' : has ? 'Use this' : rm(it.price)}</small></button>`;
   }).join('')}</div>`;
 
 export const railBody = (from: string, s: SaveData) => `<ol class="line">${STATIONS.map((t) => `<li class="${t.id === from ? 'here' : ''}">
@@ -131,8 +131,10 @@ export const railBody = (from: string, s: SaveData) => `<ol class="line">${STATI
 export const runBody = (s: SaveData) => `<p>One lap of the closed roads, about a kilometre. The clock jumps to Sunday 7 am and every car clears off.</p>
   <div class="tiles three">${(['walk', 'skate', 'bike'] as const).map((m) => `<button data-do="run" data-m="${m}">${icon(m === 'walk' ? 'walk' : m === 'skate' ? 'skate' : 'drift')}<b>${{ walk: 'Run', skate: 'Skate', bike: 'Cycle' }[m]}</b><small>Gold: ${fmtTime(RUN_TARGET[m][2])}</small>${medal(s.medals['run-' + m] ?? 0)}</button>`).join('')}</div>`;
 
+const ARROWS: Record<string, string> = { up: 'Drag up', down: 'Drag down', left: 'Drag left', right: 'Drag right', ul: 'Up-left', ur: 'Up-right', dl: 'Down-left', dr: 'Down-right', tap: 'Tap in the air' };
+const trickList = (s: SaveData) => Object.entries(TRICKS).map(([k, t]) => `<dt>${ARROWS[k]}</dt><dd>${t.name}${t.key && !hasKey(s, t.key) ? ` <em>Lv ${unlockLv(t.key)}</em>` : ''}</dd>`).join('');
 export const jamBody = (s: SaveData) => `<p>Sixty seconds. Chain flips and grinds before you roll away and the whole combo multiplies.</p>
-  <dl class="tricks"><dt>Tap Trick</dt><dd>Kickflip</dd><dt>Hold left</dt><dd>Pop Shove-it</dd><dt>Hold right</dt><dd>Heelflip</dd><dt>Hold back</dt><dd>360 Flip</dd><dt>Land on a rail</dt><dd>Grind</dd></dl>
+  <dl class="tricks">${trickList(s)}<dt>Keep it held</dt><dd>Manual</dd><dt>Land on a rail</dt><dd>Grind</dd></dl>
   <p class="targets">${medal(1)} ${JAM_TARGET[0].toLocaleString()} ${medal(2)} ${JAM_TARGET[1].toLocaleString()} ${medal(3)} ${JAM_TARGET[2].toLocaleString()}</p>
   ${s.best.jam ? `<p>Your best: <b>${s.best.jam.toLocaleString()}</b></p>` : ''}`;
 export const kartBody = (s: SaveData) => `<p>Three laps against five rivals. The kart accelerates by itself: steer, brake for hairpins, and hold Drift through a corner to charge a boost.</p>
@@ -150,15 +152,17 @@ export const settingsBody = (s: SaveData) => {
 };
 
 export const helpBody = (touch: boolean) => `<ul class="help">
-  <li><i>${icon('walk')}</i><div><b>${touch ? 'Left thumb to move' : 'WASD or arrows'}</b><span>${touch ? 'Drag anywhere on the left. Push further to run.' : 'Hold Shift to walk slowly.'}</span></div></li>
+  <li><i>${icon('walk')}</i><div><b>${touch ? 'Left thumb to move' : 'WASD or arrows'}</b><span>${touch ? 'Drag anywhere on the left.' : 'Hold Shift to walk slowly.'}</span></div></li>
+  <li><i>${icon('run')}</i><div><b>Lari${touch ? '' : ' (Space)'}</b><span>Hold to jog, tap fast to sprint. Watch the stamina bar: practice makes it longer.</span></div></li>
   <li><i>${icon('selfie')}</i><div><b>${touch ? 'Right thumb to look' : 'Drag to look'}</b><span>${touch ? 'Drag any empty space on the right.' : 'Any empty space, with the mouse.'}</span></div></li>
-  <li><i>${icon('skate')}</i><div><b>Skate${touch ? '' : ' (Q)'}</b><span>On or off your board, anywhere.${touch ? '' : ' Space to ollie, F for tricks.'}</span></div></li>
-  <li><i>${icon('boost')}</i><div><b>Boost${touch ? '' : ' (R)'}</b><span>A burst of speed on your board. Ready again after 6 seconds.</span></div></li>
+  <li><i>${icon('skate')}</i><div><b>Skate${touch ? '' : ' (Q)'}</b><span>On or off your board, anywhere. ${touch ? 'Drag the Trick button: each direction is its own trick.' : 'Space to ollie. Hold F and press a direction for tricks.'}</span></div></li>
+  <li><i>${icon('boost')}</i><div><b>Boost${touch ? '' : ' (R)'}</b><span>On your board, press and hold. It refills as soon as you let go.</span></div></li>
   <li><i>${icon('scoot')}</i><div><b>e-Skuter</b><span>Rent one at a purple stand. Park it anywhere and come back to it.</span></div></li>
   <li><i>${icon('camera')}</i><div><b>Photo${touch ? '' : ' (C)'}</b><span>Landmarks pay RM 10 the first time.</span></div></li>
-  <li><i>${icon('flag')}</i><div><b>Mission card</b><span>Tap it for a yellow beam to follow.</span></div></li>
+  <li><i>${icon('flag')}</i><div><b>Mission card</b><span>Tap it, then follow the arrow and the green line on the round map.</span></div></li>
+  <li><i>${icon('phone')}</i><div><b>Telefon${touch ? '' : ' (P)'}</b><span>Order a ride, open your bag, find a job or a club.</span></div></li>
   <li><i>${icon('chat')}</i><div><b>Yellow button${touch ? '' : ' (E)'}</b><span>Shows up${touch ? ' by your right thumb' : ''} when you can eat, shop, play, ride or say hi.</span></div></li></ul>`;
 
-export const placesBody = () => `<div class="mapwrap"><canvas id="big" aria-label="Map of the city"></canvas></div>
-  <div class="places">${SPOTS.map((s) => `<button data-do="go" data-spot="${s.id}"><i style="background:${SPOT_COLORS[s.kind]}"></i>${esc(s.name)}</button>`).join('')}</div>`;
+export const huntBody = (s: SaveData) => `<p>Five plants are hidden around the garden and the lake. The gauge warms up as you get closer: Sejuk, Suam, Warm, <b>Panas!</b></p>
+  <p class="targets">${medal(1)} all five, RM 10 ${medal(2)} 40 s left, RM 20 ${medal(3)} 58 s left, RM 35</p>${s.best.botani !== undefined ? `<p>Your best: <b>${fmtTime(s.best.botani)}</b></p>` : ''}`;
 export { esc, rm };

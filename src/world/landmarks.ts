@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { TAU, smooth } from '../core/util';
 import { Block, KERB } from './layout';
 import { Geo, mul, rgb, type Col, type RGB } from './geo';
-import { Chunk, flagTexture, poolTexture } from './mats';
+import { Chunk, flagTexture, type Mats, poolTexture } from './mats';
+import { batu, botani, centre, chowkit, malam, muzium, negara, petrosains } from './places';
 import { craftStall, studio, waus } from './crafts';
 import { bench, bikes, bin, bush, Ctx, lanterns, palm, planter, shopRow, stall, table, tree } from './props';
 
@@ -10,6 +11,7 @@ export type Anim = (t: number, dt: number, night: number) => void;
 export interface Build extends Ctx {
   root: THREE.Group;
   anims: Anim[];
+  mats: Mats;
 }
 type Pt = [number, number];
 type HF = (x: number, z: number) => number;
@@ -941,5 +943,6 @@ function skate(b: Block, ch: Chunk, k: Build) {
 }
 
 export const LANDMARK_BUILDERS: Partial<Record<Block['kind'], (b: Block, ch: Chunk, k: Build) => void>> = {
-  klcc, saloma, kltower, m118, trx, pavilion, bts, dataran, jamek, petaling, alor, pasarseni, kampung, tasik, stadium, skate,
+  klcc: (b, ch, k) => (klcc(b, ch, k), petrosains(ch, k)), saloma, kltower, m118, trx, pavilion, bts, dataran, jamek, petaling, alor, pasarseni, kampung, stadium, skate,
+  tasik: (b, ch, k) => (botani(b, ch, k), tasik(b, ch, k)), batu, chowkit, malam, centre, negara, muzium,
 };

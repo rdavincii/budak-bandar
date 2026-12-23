@@ -141,6 +141,24 @@ const LOWS = { long: pants(0.075, 0.093, 0.074, 0.066), cargo: pants(0.08, 0.099
 const upper = both(meet(0.01, melt(0.035, limb([0.1, 0.062, -0.035], [0.1, 0.05, 0.12], 0.05, 0.043), limb([0.1, 0.06, -0.02], [0.1, 0.115, -0.018], 0.05, 0.047), limb([0.1, 0.095, 0.02], [0.1, 0.055, 0.11], 0.036, 0.03)), (x, y) => Math.max(0.03 - y, y - 0.128)));
 const sole = both((x, y, z) => { const t = clamp((z + 0.08) / 0.24, 0, 1), w = 0.043 + 0.012 * Math.sin(t * 3.1) + 0.004 * t, c = 0.1 + 0.004 * t; const d = Math.hypot(Math.max(Math.abs(x - c) - 0.012, 0), Math.max(Math.abs(z - 0.045) - 0.095, 0)) - w + 0.012; return Math.hypot(Math.max(d + 0.006, 0), Math.max(Math.abs(y - 0.021) - 0.015, 0)) - 0.006; });
 const SHOE = [['shoe', upper], ['sole', melt(0.004, sole, both(melt(0.003, ...[0, 1, 2].map((i) => limb([0.082, 0.098 - i * 0.011, 0.045 + i * 0.022], [0.118, 0.098 - i * 0.011, 0.045 + i * 0.022], 0.0055)))))], ['sock', both(limb([0.1, 0.1, -0.016], [0.1, 0.172, -0.012], 0.052, 0.052))]];
+/* Race shoes: a tall curved foam sole under a thin upper. Each pair wears its own mark. */
+const foam = both((x, y, z) => {
+  const t = clamp((z + 0.112) / 0.288, 0, 1), w = 0.04 + 0.0135 * Math.sin(t * 3.1) + 0.0075 * smooth(0.35, 0, t), c = 0.1 + 0.004 * t, lo = 0.003 + 0.034 * smooth(0.62, 1, t) + 0.008 * smooth(0.14, 0, t), hi = 0.069 - 0.017 * t + 0.02 * smooth(0.8, 1, t);
+  const d = Math.hypot(Math.max(Math.abs(x - c) - 0.012, 0), Math.max(Math.abs(z - 0.032) - 0.1, 0)) - w + 0.012, m = (lo + hi) / 2, h = (hi - lo) / 2, groove = 0.0026 * smooth(0.0045, 0.001, Math.abs(y - lo - (hi - lo) * 0.52 - 0.006 * Math.sin(z * 38)));
+  return Math.hypot(Math.max(d + 0.009, 0), Math.max(Math.abs(y - m) - h + 0.009, 0)) - 0.009 + groove;
+});
+const knit = both(meet(0.01, melt(0.035, limb([0.1, 0.082, -0.035], [0.1, 0.064, 0.12], 0.049, 0.04), limb([0.1, 0.08, -0.024], [0.1, 0.135, -0.022], 0.049, 0.045), limb([0.1, 0.112, 0.018], [0.1, 0.07, 0.11], 0.036, 0.029)), (x, y) => Math.max(0.052 - y, y - 0.147)));
+const line2 = (pts, r0, r1 = r0) => (z, y) => { let d = 9; for (let i = 1; i < pts.length; i++) { const [a, b] = pts[i - 1], [c, e] = pts[i], dx = c - a, dy = e - b, h = clamp(((z - a) * dx + (y - b) * dy) / (dx * dx + dy * dy), 0, 1); d = Math.min(d, Math.hypot(z - a - dx * h, y - b - dy * h) - lerp(r0, r1, (i - 1 + h) / (pts.length - 1))); } return d; };
+const onSide = (f2) => meet(0.002, grow(knit, 0.0028), (x, y, z) => Math.max(f2(z, y), 0.022 - Math.abs(Math.abs(x) - 0.1)));
+const swell = (y0, k) => (z, y) => Math.max(Math.abs(y - y0 - 0.0085 * Math.sin((z + k) * 82) - z * -0.16) - 0.0046, Math.abs(z - 0.028) - 0.058);
+const MARKS = {
+  ombak: (z, y) => Math.min(swell(0.084, 0)(z, y), swell(0.104, 0.004)(z, y) + (z > 0.062 ? (z - 0.062) * 0.6 : 0)),
+  sayap: (z, y) => Math.min(line2([[0.078, 0.076], [0.02, 0.086], [-0.05, 0.121]], 0.0085, 0.002)(z, y), line2([[0.05, 0.074], [0.0, 0.081], [-0.052, 0.102]], 0.0065, 0.002)(z, y), line2([[0.02, 0.071], [-0.018, 0.075], [-0.05, 0.086]], 0.005, 0.002)(z, y)),
+  petir: line2([[0.086, 0.079], [0.022, 0.104], [0.034, 0.081], [-0.05, 0.119]], 0.0075, 0.0045),
+};
+const RACE = [['shoe', knit], ['sole', foam],
+  ['shoealt', melt(0.003, both(melt(0.003, ...[0, 1, 2, 3].map((i) => limb([0.084, 0.123 - i * 0.0105, 0.034 + i * 0.019], [0.116, 0.123 - i * 0.0105, 0.034 + i * 0.019], 0.0048)))), meet(0.003, grow(knit, 0.0022), (x, y, z) => z + 0.058), meet(0.003, grow(knit, 0.0018), (x, y, z) => 0.118 - z))],
+  ['sock', both(limb([0.1, 0.12, -0.016], [0.1, 0.19, -0.012], 0.05, 0.052))]];
 const bag = (o) => [
   ['bag', melt(0.012, folds(box([0, 1.13, -0.2], [0.135, 0.175, 0.075], 0.05), 0.004, 8, 8), both(path([[0.085, 1.29, -0.135], [0.095, 1.4 + o * 0.6, -0.075], [0.1, 1.408 + o * 0.6, 0.01], [0.1, 1.33, 0.1 + o], [0.108, 1.2, 0.13 + o], [0.128, 1.07, 0.112 + o], [0.17 + o, 0.99, 0.0], [0.13, 0.99, -0.13]], 0.019)), limb([-0.03, 1.32, -0.18], [0.03, 1.32, -0.18], 0.012))],
   ['bagalt', melt(0.008, box([0, 1.07, -0.272], [0.098, 0.082, 0.022], 0.018), limb([-0.075, 1.21, -0.273], [0.075, 1.21, -0.273], 0.0075))],
@@ -201,6 +219,8 @@ export function people(log) {
   }
   for (const [k, f] of Object.entries(LOWS)) put('low/' + k, 'low', weights(make(f, 0.022, { soft: 0.007 }), LEGS, k === 'sarong' ? 0.05 : 0.022), { print: k === 'sarong' });
   for (const [s, f] of SHOE) put('shoe', s, weights(make(f, s === 'sock' ? 0.018 : 0.0125, { soft: 0.004 }), ['sL', 'sR']));
+  for (const [s, f] of RACE) put('shoe/race', s, weights(make(f, s === 'sock' ? 0.018 : s === 'shoealt' ? 0.0085 : 0.0105, { soft: 0.0035 }), ['sL', 'sR']));
+  for (const [k, f] of Object.entries(MARKS)) put('shoe/' + k, 'mark', weights(make(onSide(f), 0.0068, { soft: 0.003 }), ['sL', 'sR']));
   for (const [k, b] of Object.entries(BAGS)) for (const [s, f] of b) put(k, s, weights(make(f, 0.0185, { soft: 0.005 }), ['torso']));
   const FINE = new Set(['eye', 'lip', 'brow']);
   for (const [k, parts] of Object.entries(NPCS)) for (const [lod, h] of [[0, 0.035], [1, 0.066]]) {

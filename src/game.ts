@@ -5,34 +5,38 @@ import { fit, goWide, holdWide, view } from './core/screen';
 import { fresh, load, owns, SaveData, store, wipe } from './core/save';
 import { clamp, damp, dampAngle, fmtTime, Rng, smooth, TAU } from './core/util';
 import { bump, jobsOf, openDay, type JobId } from './play/daily';
-import { CHAT, FOLK, Goal, GOALS, JAM_TARGET, MEDALS, RUN_TARGET } from './play/goals';
+import { CHAT, FOLK, Goal, GOALS, MEDALS } from './play/goals';
 import type { Act, Kit, Score } from './play/acts/act';
 import { picture } from './play/acts/batik';
 import { ACTS, type ActKind } from './play/acts';
-import { CATALOG, find, MENUS, mine, Slot } from './play/items';
+import { Arrow } from './play/arrow';
+import { Cab, type Ride } from './play/cab';
+import { book, CLUB_LIST, type Club, type Session } from './play/clubs';
+import { feed, flair, gain, has, heal, level, levelPay, lvOf, pace, pedal, SKILLS, sprint, stamina, tank, thrift, titleOf, train, TRAIN, UNLOCKS, unlockLv, weak, type Skill } from './play/growth';
+import { CATALOG, find, good, mine, Slot } from './play/items';
 import { KartRace, LAPS } from './play/kart';
 import { capture, spotLandmark } from './play/photo';
-import { Mode, multiplier, Player } from './play/player';
+import { type Flick, multiplier, Player, STILL, TRICKS } from './play/player';
 import { makeScooter } from './play/rides';
-import { bigMap, MH, MW } from './ui/citymap';
+import { Streaks } from './play/streaks';
+import { type Aim, CarFree, cell, Hunt, Jam, type Lap, Rider, type Street, Tour } from './play/street';
 import { Hud, HUD_HTML } from './ui/hud';
+import { Pictures } from './ui/pictures';
 import { gifts, portraits } from './ui/portraits';
+import { JOBS } from './ui/profile';
 import { Boards } from './ui/boards';
-import { actsBody, albumBody, dailyBody, foodBody, goalsBody, helpBody, jamBody, jobsBody, kartBody, medal, Menu, pauseBody, placesBody, railBody, rm, runBody, settingsBody, viewBody, wearBody } from './ui/menu';
+import { actsBody, albumBody, dailyBody, goalsBody, helpBody, huntBody, jamBody, jobsBody, kartBody, medal, Menu, pauseBody, railBody, rm, runBody, settingsBody, viewBody, wearBody } from './ui/menu';
+import * as Screens from './ui/screens';
 import { BLOCKS, BOUND_X, BOUND_Z, Landmark, LANDMARKS, placeName, Spot, SPOTS, START_POS, STATIONS } from './world/layout';
 import type { Cloths } from './world/crafts';
+import { Guide, route } from './world/route';
 import { N_TRACK } from './world/track';
 import { RAIL_Y } from './world/city';
 import { studio } from './world/surface';
 import { Quality, QUALITY, SPOT_COLORS, SPOT_ICONS, World } from './world/world';
 
-type State = 'title' | 'play' | 'kart' | 'photo' | 'ride' | 'act';
-interface Way { x: number; z: number; name: string }
-type Lap = Exclude<Mode, 'scoot'>;
-interface Run { m: Lap; t: number; hold: number; cp: number }
-interface Jam { t: number; score: number; hold: number }
-
-const CPS: [number, number][] = [[60, -120], [60, 0], [60, 120], [-60, 120], [-180, 120], [-180, 0], [-180, -120], [-60, -120], [0, -120]];
+type State = 'title' | 'play' | 'kart' | 'photo' | 'ride' | 'act' | 'cab';
+export type Way = Aim;
 const PARK = { x0: -53, x1: 53, z0: -233, z1: -127 };
 const FARE = 1.5, RENT = 2, UNLOCK = 3;
 /** Metres a second while enjoying the view from the train; full speed is 26 or more. */
@@ -52,17 +56,27 @@ export class Game {
   state: State = 'title';
   private race: KartRace | null = null;
   private raceEnd = 0;
-  private run: Run | null = null;
-  private jam: Jam | null = null;
+  /** A race, a delivery, a tour or a skate session going on out in the city. */
+  street: Street | null = null;
+  cab: Cab | null = null;
   act: { kind: ActKind; opt: string; run: Act } | null = null;
   boards!: Boards;
-  private way: Way | null = null;
+  kit!: Kit;
+  pics!: Pictures;
+  private arrow!: Arrow;
+  private streaks!: Streaks;
+  way: Way | null = null;
+  /** The planned way to wherever he is being guided. */
+  line: { g: Guide; key: string } | null = null;
+  fadeCombo(s: number) {
+    this.comboHide = s;
+  }
   private spot: Spot | null = null;
   private met = false;
   /** The hired scooter, wherever it was left standing. */
   private parked: { x: number; z: number; a: number } | null = null;
   private stand!: ReturnType<typeof makeScooter>;
-  private boost = 0;
+  boost = 0;
   private t = 0;
   private last = 0;
   private tick = 0;
@@ -78,14 +92,20 @@ export class Game {
   private lower = 1;
   private perf = { n: 0, t: 0, slow: 0, tier: 0 };
   private dirty = false;
-  private faces: Record<string, string> = {};
+  faces: Record<string, string> = {};
   /** Seconds until the next mission giver speaks up. */
   private brief = 0;
   private walked = 0;
+  private strides = 0;
+  /** Trick points since he last stepped on the board. */
+  private mata = 0;
+  /** News that waits for a menu to close. */
+  private news: (() => void)[] = [];
+  private warned = { food: false, weak: false };
   private comboHide = 0;
   // Camera rig
-  private yaw = START_POS.heading;
-  private pitch = 0.16;
+  yaw = START_POS.heading;
+  pitch = 0.16;
   private dist = 5;
   private sinceDrag = 9;
   private fov = 60;
@@ -131,13 +151,18 @@ export class Game {
     this.stand = makeScooter(this.world.mats.gloss);
     this.stand.root.visible = false;
     this.scene.add(this.stand.root);
-    this.ui.insertAdjacentHTML('beforeend', `<div id="fade"></div>${HUD_HTML}<div id="title"><div id="tip"><i></i>Pusing telefon</div><h1>Budak<span>Bandar</span></h1><p>Skate, cycle, race and lepak around a pocket-sized Kuala Lumpur.</p><div class="row"><button class="btn" id="play">Main sekarang</button><button class="btn ghost" id="how">How to play</button></div></div>`);
+    this.arrow = new Arrow(this.scene, env);
+    this.streaks = new Streaks(this.scene);
+    this.pics = new Pictures(this.renderer, this.world.mats.gloss, env);
+    this.ui.insertAdjacentHTML('beforeend', `<div id="fade"></div>${HUD_HTML}<div id="title"><div id="tip"><i></i>Pusing telefon</div><h1>Budak<span>Bandar</span></h1><p>Run, skate, work and lepak your way up in a pocket-sized Kuala Lumpur.</p><div class="row"><button class="btn" id="play">Main sekarang</button><button class="btn ghost" id="how">How to play</button></div></div>`);
     const q = <T extends HTMLElement>(s: string) => this.ui.querySelector<T>(s)!;
     this.titleEl = q('#title');
     this.fadeEl = q('#fade');
     this.input = new Input(q('#stick'), q('#base'), q('#knob'), q('#look'));
     this.input.onGesture = () => this.sound.unlock();
     this.hud = new Hud(this.input, this.world.track);
+    this.kit = { scene: this.scene, cam: this.camera, world: this.world, sound: this.sound, input: this.input, hud: this.hud, player: this.player, save: this.save, pics: this.pics };
+    this.openTricks();
     this.menu = new Menu(this.ui, (n) => this.sound.play(n));
     this.boards = new Boards({
       menu: this.menu, sound: this.sound, save: this.save, faces: this.faces, gifts: gifts(this.renderer, this.world.mats.gloss),
@@ -177,7 +202,10 @@ export class Game {
     addEventListener('pagehide', () => this.flushSave());
     // Compile shaders and upload the city before the title appears, so the first step is smooth.
     this.titleCamera(0);
-    this.world.update(0.016, this.player.pos, 0, this.camera, { collected: this.collected, solidPlayer: false, carFree: false, markers: false });
+    this.world.update(0.016, this.player.pos, 0, this.camera, { collected: this.collected, solidPlayer: false, carFree: false, closed: false, markers: false, indoors: true, cover: false, boy: null });
+    this.world.rain.onThunder = () => this.state !== 'title' && !this.act?.run.indoors && this.sound.play('thunder');
+    const fest = this.world.festive;
+    if (fest && this.save.gifts.key === fest.season.key) fest.take(this.save.gifts.got);
     this.renderer.render(this.scene, this.camera);
     this.last = performance.now();
     this.renderer.setAnimationLoop((n) => this.frame(n));
@@ -187,9 +215,11 @@ export class Game {
     q('#play').addEventListener('click', () => this.begin());
     q('#how').addEventListener('click', () => (this.sound.play('ui'), this.showHelp()));
     q('#pause').addEventListener('click', () => this.showPause());
-    q('#mini').addEventListener('click', () => this.state === 'play' && this.showMap());
+    q('#mini').addEventListener('click', () => this.state === 'play' && !this.street && Screens.map(this));
+    q('#lv').addEventListener('click', () => this.free && (this.sound.play('ui'), Screens.profile(this, 'diri')));
+    q('#energy').addEventListener('click', () => this.free && (this.sound.play('ui'), Screens.profile(this, 'beg')));
     q('#task').addEventListener('click', () => this.tapTask());
-    q('#skip').addEventListener('click', () => this.endRide());
+    q('#skip').addEventListener('click', () => (this.cab?.driving ? this.cab.skip() : this.endRide()));
     q('#sights').addEventListener('click', () => this.sights());
     q('#finder').addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest<HTMLElement>('[data-p]');
@@ -208,14 +238,18 @@ export class Game {
     p.onTrick = (name, c) => {
       this.hud.combo(name, c.names.length > 1 ? `Combo x${multiplier(c.names)}` : `+${Math.round(c.pts)}`, 'live');
       this.comboHide = 9;
+      this.street?.tricked(name);
     };
     p.onBank = (score, names) => {
       if (names.length > 1 || score >= 400) this.hud.combo(score.toLocaleString(), names.slice(-3).join(' + ') + (names.length > 1 ? ` x${multiplier(names)}` : ''), 'bank');
       this.comboHide = 1.8;
       this.job('trick', score);
-      const flips = names.filter((n) => /flip|shove/i.test(n)).length;
+      const flips = names.filter((n) => /flip|shove|impossible/i.test(n)).length;
       if (flips) this.job('air', flips);
-      if (this.jam) this.jam.score += score;
+      this.mata += score;
+      const n = Math.min(20, Math.floor(score / 400));
+      if (n) this.xp(n);
+      if (this.street) this.street.bank(score, names);
       else {
         const pay = Math.min(5, Math.floor(score / 800));
         if (pay) this.earn(pay);
@@ -225,9 +259,19 @@ export class Game {
       this.hud.combo('Aduh!', 'Combo lost', 'fail');
       this.comboHide = 1.4;
       this.shake = 0.5;
+      this.street?.bailed();
+      heal(this.save, -2);
     };
-    p.onHit = () => {
-      this.save.energy = Math.max(0, this.save.energy - 8);
+    p.onWinded = () => {
+      this.sound.play('miss');
+      heal(this.save, -1);
+      this.hud.toast('Semput!', 'Out of breath. Ease off and let the bar fill up again.', 'bad', 2400);
+    };
+    p.onScrape = () => this.street?.bumped(0);
+    p.onHit = (v) => {
+      this.street?.bumped(v);
+      this.save.energy = Math.max(0, this.save.energy - (p.working ? 3 : 8));
+      heal(this.save, p.working ? -2 : -12);
       this.sound.play('horn');
     };
     this.world.traffic.onHonk = (x, z) => {
@@ -269,17 +313,23 @@ export class Game {
     this.adapt(raw);
   }
 
+  /** Walking about with nothing else going on. */
+  get free() {
+    return this.state === 'play' && !this.street;
+  }
   step(dt: number) {
     this.t += dt;
-    const p = this.player, s = this.save;
+    const p = this.player, s = this.save, w = this.world, st = this.street;
     this.boost = Math.max(0, this.boost - dt);
     p.power = this.boost > 0 ? 1.22 : 1;
     p.tired = s.energy <= 0;
+    p.weak = weak(s);
+    Object.assign(p.fit, { sprint: sprint(s), stam: stamina(s), thrift: thrift(s), pedal: pedal(s, p.bikeName), flair: flair(s), tank: tank(s), wet: w.wet });
     let focus = p.pos, speed = p.speed;
 
     if (this.state === 'title') {
       p.emote = 'peace';
-      p.update(dt, { x: 0, y: 0, jump: false, trick: false }, 0, this.t);
+      p.update(dt, STILL, 0, this.t);
       this.titleCamera(dt);
     } else if (this.state === 'play') this.play(dt);
     else if (this.state === 'photo') this.photo(dt);
@@ -299,15 +349,26 @@ export class Game {
       a.step(dt, !wait && !a.done);
       focus = a.focus;
       speed = 0;
+    } else if (this.state === 'cab' && this.cab?.phase === 'come') p.update(dt, STILL, this.yaw, this.t);
+    if (this.cab) {
+      this.cab.step(dt);
+      if (this.cab.phase === 'gone') this.cab = null;
     }
 
-    const w = this.world;
+    w.hall = !!this.act?.run.indoors;
     w.update(dt, focus, speed, this.camera, {
       collected: this.collected,
       solidPlayer: this.state === 'play' || this.state === 'photo',
-      carFree: !!this.run || w.sky.carFree,
-      markers: this.state === 'play' && !this.run && !this.jam,
+      carFree: !!st?.sunday || (w.sky.carFree && !(st && !st.sunday)),
+      closed: !!st?.closed,
+      markers: this.free,
+      indoors: !!this.act?.run.indoors || this.state === 'title',
+      cover: !!s.bag.payung,
+      boy: this.state === 'play' && p.mode === 'walk' ? p : null,
     });
+    this.nav(dt);
+    const flat = this.state === 'kart' && this.race ? clamp((this.race.me.v - 12) / 8, 0, 1) * (this.race.me.boost > 0 ? 1 : 0.4) : this.state !== 'play' || p.bailT > 0 ? 0 : p.mode === 'walk' ? clamp((p.speed - 6.4) / 3.4, 0, 1) : p.rush ? 1 : clamp((p.speed - 10.5) / 5, 0, 0.7);
+    this.streaks.update(dt, this.camera, flat);
     this.paintTags();
     if (this.comboHide > 0 && (this.comboHide -= dt) <= 0) this.hud.combo('', '', 'off');
 
@@ -319,28 +380,49 @@ export class Game {
     const roll = this.state === 'play' && p.grounded && p.mode !== 'walk' ? clamp(p.speed / 12, 0, 1) * (p.mode === 'bike' || p.mode === 'scoot' ? 0.35 : 1) : 0;
     const kv = this.state === 'kart' && this.race ? this.race.me.v / 17.4 : 0;
     this.sound.hush = !!this.act?.run.quiet;
-    this.sound.mix(roll, this.state === 'kart' ? 1 : 0, kv, this.state === 'title' ? 0.4 : 1, this.act?.run.hiss ?? 0, this.state === 'play' && p.mode === 'scoot' && !this.menu.open ? 0.08 + clamp(p.speed / 13.6, 0, 1) * 0.92 : 0);
+    this.sound.mix(roll, this.state === 'kart' ? 1 : 0, kv, this.state === 'title' ? 0.4 : 1, Math.max(this.act?.run.hiss ?? 0, this.act?.run.indoors ? 0 : w.rain.on * 0.3), this.state === 'play' && p.mode === 'scoot' && !this.menu.open ? 0.08 + clamp(p.speed / 13.6, 0, 1) * 0.92 : 0);
     if (this.dirty && this.t % 4 < dt) this.flushSave();
+  }
+
+  /** The guide arrow: plans the way, follows it, and plans again if he wanders off. */
+  private nav(dt: number) {
+    const p = this.player, x = p.pos.x, z = p.pos.z, st = this.street, to = this.state === 'play' ? (st ? st.aim() : this.way) : null;
+    if (!to) {
+      if (this.state !== 'play') this.arrow.hide();
+      else this.arrow.update(dt, this.t, this.camera, p.pos, p.heading, false, null, 99);
+      if (this.state === 'play') this.line = null;
+      return;
+    }
+    const key = st?.guide ? 'course' : `${to.x} ${to.z}`;
+    if (!this.line || this.line.key !== key || (!st?.guide && this.line.g.off > 25)) this.line = { g: st?.guide ?? new Guide(st?.path(x, z) ?? route([x, z], [to.x, to.z])), key };
+    const g = this.line.g;
+    g.update(x, z, 13 + p.speed * 0.7);
+    // Far off a race course, just point back at the next gate
+    const lost = !!st?.guide && g.off > 24, d = Math.hypot(to.x - x, to.z - z);
+    this.arrow.update(dt, this.t, this.camera, p.pos, p.heading, p.speed > 1.5, lost || d < 16 ? to : g.aim, d, st ? 0.5 : 0.7);
   }
 
   private paintHud() {
     if (this.state === 'title') return;
-    const p = this.player, w = this.world, s = this.save, h = this.hud;
-    if (this.act) return h.stats(s.rm, s.energy, false, '', ''), h.panel(this.act.run.panel());
-    const r = this.race, x = r ? r.me.x : p.pos.x, z = r ? r.me.z : p.pos.z;
-    h.stats(s.rm, s.energy, this.boost > 0, placeName(x, z), w.sky.label);
-    const cp = this.run ? CPS[this.run.cp] : null, way = cp ? { x: cp[0], z: cp[1], name: 'Next gate' } : this.way;
-    const dots: { x: number; z: number; c: string }[] = r ? r.karts.filter((k) => !k.me).map((k) => ({ x: k.x, z: k.z, c: '#ffffff' })) : this.parked && !this.run ? [{ x: this.parked.x, z: this.parked.z, c: '#c77dff' }] : [];
-    h.drawMini(x, z, r ? r.me.a : p.heading, this.yaw, way, dots, r ? 62 : 105);
-    h.way(cp ? `Next gate  ${Math.round(Math.hypot(cp[0] - x, cp[1] - z))} m` : null);
+    const p = this.player, w = this.world, s = this.save, h = this.hud, st = this.street, L = level(s.xp);
+    h.level(L.lv, L.into / L.of);
+    if (this.act) return h.stats(s.rm, s.energy, s.health, false, '', ''), h.panel(this.act.run.panel());
+    const r = this.race, x = r ? r.me.x : p.pos.x, z = r ? r.me.z : p.pos.z, city = this.state === 'play';
+    h.stats(s.rm, s.energy, s.health, this.boost > 0, placeName(x, z), w.sky.label);
+    const way = r ? null : st ? st.aim() : this.way, g = way && city ? this.line?.g : null;
+    const dots: { x: number; z: number; c: string }[] = r ? r.karts.filter((k) => !k.me).map((k) => ({ x: k.x, z: k.z, c: '#ffffff' })) : st ? st.dots() : this.parked ? [{ x: this.parked.x, z: this.parked.z, c: '#c77dff' }] : [];
+    h.drawMini(x, z, r ? r.me.a : p.heading, this.yaw, way, dots, r ? 62 : 105, g?.rest(x, z) ?? null, (a, b) => w.traffic.active ? w.traffic.slow(a, b) : 0, w.sky.night > 0.35);
+    if (way && g) {
+      const soon = g.turn.side && g.turn.d < 42 && g.off < 24, far = Math.hypot(way.x - x, way.z - z) < 40 ? Math.hypot(way.x - x, way.z - z) : g.left;
+      h.way(soon ? `${g.turn.side < 0 ? 'Left' : 'Right'} in ${Math.max(5, Math.round(g.turn.d / 5) * 5)} m` : `${way.name}  ${Math.round(far)} m`, soon ? g.turn.side : 0);
+    } else h.way(null);
     this.paintTask(x, z);
-    const cell = (l: string, v: string, c = '') => `<div class="${c}"><small>${l}</small><b>${v}</b></div>`;
     if (r) {
       const ch = r.charge;
       h.panel(cell('Place', `${r.place}/6`) + cell('Lap', `${r.lap}/${LAPS}`) + cell('Time', fmtTime(r.time)) + `<div><small>${r.me.boost > 0 ? 'Boost!' : 'Drift'}</small><div class="bar ${ch >= 0.99 || r.me.boost > 0 ? 'full' : ''}"><i style="width:${Math.round((r.me.boost > 0 ? 1 : ch) * 100)}%"></i></div></div>`);
-    } else if (this.run) h.panel(cell('Time', fmtTime(this.run.t)) + cell('Gate', `${this.run.cp}/${CPS.length}`) + cell('Gold', fmtTime(RUN_TARGET[this.run.m][2]), this.run.t > RUN_TARGET[this.run.m][2] ? 'hot' : ''));
-    else if (this.jam) h.panel(cell('Time', this.jam.t.toFixed(1), this.jam.t < 10 ? 'hot' : '') + cell('Score', this.jam.score.toLocaleString()) + cell('Next', (JAM_TARGET.find((q) => q > this.jam!.score) ?? JAM_TARGET[2]).toLocaleString()));
-    else h.panel(null);
+    } else h.panel(st ? st.panel() : null);
+    h.points(city && p.mode === 'skate' ? (st?.points() ?? this.mata) : null, p.combo.pts * multiplier(p.combo.names));
+    h.pace(city && p.mode === 'walk' && (p.pace > 0.02 || p.stam < p.fit.stam - 1) ? { pace: p.pace, stam: p.stam, max: p.fit.stam, winded: p.winded, label: `${pace(p.speed)} /km` } : null);
     if (this.state === 'photo') {
       this.framed = spotLandmark(this.camera, w.col, this.zoom);
       const f = this.ui.querySelector('#finder')!;
@@ -351,11 +433,11 @@ export class Game {
 
   /** Float the names of nearby places over their markers. */
   private paintTags() {
-    if (this.state !== 'play' || this.run || this.jam) return;
-    const p = this.player.pos, near = SPOTS.map((s) => ({ s, d: Math.hypot(s.x - p.x, s.z - p.z) })).filter((q) => q.d < 75 && q.d > 5).sort((a, b) => a.d - b.d).slice(0, 5), out = [];
+    if (this.state !== 'play') return;
+    const p = this.player.pos, dark = this.world.sky.night > 0.35, list: { x: number; z: number; name: string; c: string }[] = this.street ? this.street.tags() : SPOTS.filter((s) => !s.night || dark).map((s) => ({ x: s.x, z: s.z, name: s.name, c: SPOT_COLORS[s.kind] })), near = list.map((s) => ({ s, d: Math.hypot(s.x - p.x, s.z - p.z) })).filter((q) => q.d < 75 && q.d > (this.street ? 1.5 : 5)).sort((a, b) => a.d - b.d).slice(0, 5), out = [];
     for (const { s, d } of near) {
       this.v.set(s.x, 3.5, s.z).project(this.camera);
-      if (this.v.z < 1 && Math.abs(this.v.x) < 1.05) out.push({ x: (this.v.x * 0.5 + 0.5) * view.w, y: Math.max(26, (0.5 - this.v.y * 0.5) * view.h), name: s.name, c: SPOT_COLORS[s.kind], d });
+      if (this.v.z < 1 && Math.abs(this.v.x) < 1.05) out.push({ x: (this.v.x * 0.5 + 0.5) * view.w, y: Math.max(26, (0.5 - this.v.y * 0.5) * view.h), name: s.name, c: s.c, d });
     }
     this.hud.tags(out);
   }
@@ -399,6 +481,7 @@ export class Game {
     void dt;
   }
 
+  private crane = 0;
   private rig(dt: number, x: number, y: number, z: number, heading: number, speed: number, dist: number, follow: number, baseFov: number) {
     const i = this.input, k = this.save.look;
     if (i.lookX || i.lookY) {
@@ -420,6 +503,10 @@ export class Game {
     this.dist = d < this.dist ? damp(this.dist, d, 18, dt) : damp(this.dist, d, 3.5, dt);
     const c = this.camera, D = Math.max(0.7, this.dist);
     c.position.set(x + dx * D, y + dy * D, z + dz * D);
+    // Up over the roofs when a car or a bus gets in between
+    const over = this.player.pos.y < 3 ? this.world.traffic.over(x, z, c.position.x, c.position.z) - c.position.y : 0;
+    this.crane = damp(this.crane, Math.max(0, over), over > this.crane ? 9 : 2.2, dt);
+    c.position.y += this.crane;
     c.position.y = Math.max(c.position.y, col.ground(c.position.x, c.position.z, y, 0.6) + 0.35);
     this.v.set(x, y, z);
     if (this.shake > 0) {
@@ -439,26 +526,16 @@ export class Game {
 
   /* -------------------------------------------------------------- City */
   private play(dt: number) {
-    const p = this.player, i = this.input, s = this.save;
-    const held = (this.run?.hold ?? 0) > 0 || (this.jam?.hold ?? 0) > 0;
-    if (i.take('mode') && !this.run && !this.jam) {
-      if (p.mode === 'walk') {
-        p.setMode('skate');
-        this.sound.play('ollie');
-        this.goal('skate');
-      } else {
-        if (p.mode === 'bike') this.hud.toast('Bike returned', 'Another rental stand is never far.');
-        if (p.mode === 'scoot') this.leaveScooter(), this.hud.toast('e-Skuter parked', 'It waits right here for you.');
-        p.setMode('walk');
-      }
-    }
+    const p = this.player, i = this.input, s = this.save, st = this.street, held = !!st?.frozen;
+    if (this.news.length && !st) this.news.shift()!();
+    if (i.take('mode') && !st) this.hop();
+    if (i.take('phone') && !st) return Screens.phone(this);
     if (Math.hypot(i.x, i.y) > 0.1 || i.held('jump')) p.emote = null;
-    p.update(dt, held ? { x: 0, y: 0, jump: false, trick: false, rush: false } : { x: i.x, y: i.y, jump: i.take('jump'), trick: i.take('trick'), rush: i.take('rush') }, this.yaw, this.t);
+    if (p.working && i.take('jump')) this.horn();
+    p.update(dt, held ? STILL : { x: i.x, y: i.y, jump: i.take('jump'), hold: i.held('jump'), trick: this.flick(), manual: i.pinned, rush: i.held('rush') }, this.yaw, this.t);
     p.pos.x = clamp(p.pos.x, -BOUND_X, BOUND_X);
     p.pos.z = clamp(p.pos.z, -BOUND_Z, BOUND_Z);
-
-    // Energy: running costs most, standing around slowly restores a little.
-    s.energy = clamp(s.energy - p.effort * 0.5 * dt + (p.speed < 1 ? 0.5 * dt : 0), 0, 100);
+    this.body(dt);
 
     this.world.coins.forEach((c, n) => {
       if (this.collected.has(n)) return;
@@ -467,19 +544,22 @@ export class Game {
         s.coins = [...this.collected];
         this.sound.play('coin');
         this.earn(1);
+        this.xp(4);
         this.hud.toast(`Gold coin ${s.coins.length} of ${this.world.coins.length}`, '', 'good', 1600);
         if (s.coins.length >= 30) this.goal('coins');
       }
     });
+    if (!st) this.presents();
 
     // What can the player interact with here?
     this.spot = null;
     let label: string | null = null, sign = 'chat';
-    if (!this.run && !this.jam) {
+    if (!st) {
+      const dark = this.world.sky.night > 0.35;
       let best = 3.4;
       for (const q of SPOTS) {
         const d = Math.hypot(q.x - p.pos.x, q.z - p.pos.z);
-        if (d < best && p.pos.y < 3) (best = d), (this.spot = q);
+        if (d < best && p.pos.y < 3 && (!q.night || dark)) (best = d), (this.spot = q);
       }
       if (this.spot) (label = this.prompt(this.spot)), (sign = SPOT_ICONS[this.spot.kind]);
       const w = this.parked;
@@ -500,38 +580,134 @@ export class Game {
         else if (n) {
           n.react = 4;
           const c = this.rng.pick(CHAT[n.kind]);
-          this.hud.say(this.faces[n.kind], c[0], c[1]);
+          this.hud.say(this.faces[n.kind], c[0], this.world.season && this.rng.chance(0.35) ? this.world.season.hello : c[1]);
           this.sound.play('ui');
           this.job('chat');
+          this.xp(2);
         }
       }
       if (i.take('camera') && p.grounded) return this.enterPhoto();
-      if (i.take('map')) return this.showMap();
+      if (i.take('map')) return Screens.map(this);
+    }
+    const todo = st && !held ? st.use() : null;
+    if (todo) {
+      (label = todo.label), (sign = todo.icon);
+      if (i.take('use')) st!.act();
     }
     this.hud.use(label, sign);
-    this.hud.setPad(p.mode, !!this.run || !!this.jam);
-    this.hud.rush(p.charge, p.rush > 0, p.rest);
+    this.hud.setPad(p.mode, !!st);
+    this.hud.rush(p.charge, p.rush);
 
-    if (this.way && Math.hypot(this.way.x - p.pos.x, this.way.z - p.pos.z) < 7) {
+    if (!st && this.way && Math.hypot(this.way.x - p.pos.x, this.way.z - p.pos.z) < 7) {
       this.hud.toast('You have arrived', this.way.name, 'good');
       this.sound.play('check');
       this.setWay(null);
     }
-    if (this.run) this.runStep(dt);
-    if (this.jam) this.jamStep(dt);
+    if (st) {
+      const wait = this.countdown(st, dt);
+      st.tick(dt);
+      if (!wait && this.street === st) st.step(dt);
+    }
 
     // Missions: the next person speaks up a moment after the last one is done.
-    if (this.brief > 0 && !this.run && !this.jam && (this.brief -= dt) <= 0) this.tell();
-    this.walked += p.speed * dt;
-    if (this.walked > 25) {
-      this.job('move', this.walked);
-      this.walked = 0;
-    }
+    if (this.brief > 0 && !this.street && (this.brief -= dt) <= 0) this.tell();
+    if (this.party > 0 && this.brief <= 0 && this.free && !this.menu.open && (this.party -= dt) <= 0) this.festival();
 
     const sk = p.mode === 'skate', bk = p.mode === 'bike' || p.mode === 'scoot';
     // Swing round with the skater on a quarter pipe, so holding the stick forward keeps meaning forward.
     if (p.vert > 0) this.yaw = dampAngle(this.yaw, p.heading, 3.6, dt);
-    this.rig(dt, p.pos.x, p.pos.y + (bk ? 1.55 : 1.45), p.pos.z, p.heading, p.speed, (bk ? 5.6 : sk ? 5.1 : 4.5) + p.speed * 0.08, sk || bk ? 2.5 : 1.3, 56 + p.speed * 0.7 + (p.rush > 0 ? 9 : 0));
+    // Flat out on foot the camera drops low, pulls back and pounds along with his feet.
+    const go = p.mode === 'walk' ? clamp((p.speed - 5.4) / 4.2, 0, 1) : 0, beat = Math.sin(p.human.stride * 2) * 0.035 * go;
+    this.rig(dt, p.pos.x, p.pos.y + (bk ? 1.55 : 1.45) - go * 0.16 + beat, p.pos.z, p.heading, p.speed, (bk ? 5.6 : sk ? 5.1 : 4.5) + p.speed * 0.08 - go * 0.5, sk || bk ? 2.5 : 1.3 + go, 56 + p.speed * 0.7 + (p.rush ? 10 : 0) + go * 9);
+  }
+
+  /** "Pin!" and the cars ahead edge over, a little. */
+  private horn() {
+    if (this.honkT > this.t) return;
+    this.honkT = this.t + 1.2;
+    this.sound.play('horn');
+    const p = this.player;
+    this.world.traffic.nudge(p.pos.x, p.pos.z, p.heading);
+  }
+  private honkT = 0;
+  /** On and off the board, or off whatever he is riding. */
+  private hop() {
+    const p = this.player;
+    if (p.mode === 'walk') {
+      p.setMode('skate');
+      this.mata = 0;
+      this.sound.play('ollie');
+      this.goal('skate');
+      return;
+    }
+    if (p.mode === 'bike') p.ownBike ? this.hud.toast('Bike locked', 'Call it back from your bag any time.') : this.hud.toast('Bike returned', 'Another rental stand is never far.');
+    if (p.mode === 'scoot') this.leaveScooter(), this.hud.toast('e-Skuter parked', 'It waits right here for you.');
+    p.setMode('walk');
+  }
+  /** The trick just thrown. One he has not learned yet comes out as a plain kickflip. */
+  private flick(): Flick | null {
+    const f = this.input.takeFlick();
+    if (!f || this.player.mode !== 'skate') return null;
+    const T = TRICKS[f];
+    if (!T.key || has(this.save, T.key)) return f;
+    this.hud.toast(`${T.name}`, `Opens at level ${unlockLv(T.key)}.`, 'info', 1800);
+    return 'up';
+  }
+  private openTricks() {
+    this.hud.tricks((k) => (has(this.save, k) ? 0 : unlockLv(k)));
+  }
+  /** What the day does to him: energy, health, and getting better by doing. */
+  private body(dt: number) {
+    const p = this.player, s = this.save, tough = has(s, 'tough') ? 0.75 : 1, d = p.speed * dt;
+    s.energy = clamp(s.energy - p.effort * 0.5 * tough * dt + (p.speed < 1 ? 0.5 * dt : 0), 0, 100);
+    if (s.energy <= 0) heal(s, -0.35 * p.effort * dt);
+    else if (s.energy > 60 && s.health > 0) heal(s, 0.08 * dt);
+    const W = this.warned;
+    if (s.energy > 30) W.food = false;
+    else if (s.energy < 14 && !W.food) (W.food = true), this.hud.toast('Lapar...', 'Eat something, or you slow down and your health starts to drop.', 'bad');
+    if (s.health > 8) W.weak = false;
+    else if (s.health <= 0 && !W.weak) (W.weak = true), this.hud.toast('You are worn out', 'Slow, and learning half as much, until you eat, rest at Masjid Negara or sleep at home.', 'bad', 6000);
+    if (d <= 0) return;
+    const k: Skill | null = p.mode === 'walk' ? (p.pace > 0.02 ? 'run' : null) : p.mode === 'bike' ? 'ride' : p.mode === 'skate' ? 'skate' : null;
+    if (k) {
+      s.far[k] += d;
+      this.dirty = true;
+      if (k === 'run') this.job('sprint', d);
+      if (train(s, k, d * TRAIN[k] * (k === 'run' ? 0.5 + p.pace : 1))) {
+        this.hud.toast(`${SKILLS[k].name} ${Math.floor(s.fit[k])}`, `Getting stronger. ${SKILLS[k].what}.`, 'good');
+        this.sound.play('check');
+        const c = CLUB_LIST.find((q) => q.skill === k)!;
+        if (s.fit[k] >= c.entry && s.fit[k] - 10 < c.entry && !s.clubs[c.id]) this.news.push(() => this.hud.say(this.faces[c.captain.face], c.captain.name, `I have been watching you. ${c.name} has a place for you. Come and find us!`, () => this.free && !this.way && this.guide(c.spot)));
+      }
+    }
+    if (p.mode !== 'scoot' && (this.strides += d) > 200) {
+      this.strides = 0;
+      this.xp(5);
+    }
+    if ((this.walked += d) > 25) {
+      this.job('move', this.walked);
+      this.walked = 0;
+    }
+  }
+  /** Festive presents lying around the city. */
+  private presents() {
+    const f = this.world.festive, s = this.save, n = f?.near(this.player.pos.x, this.player.pos.z, s.gifts.key === f.season.key ? s.gifts.got : []) ?? -1;
+    if (!f || n < 0) return;
+    if (s.gifts.key !== f.season.key) s.gifts = { key: f.season.key, got: [], host: '' };
+    s.gifts.got.push(n);
+    f.take(s.gifts.got);
+    this.earn(f.season.pay);
+    this.xp(6);
+    this.sound.play('coin');
+    const all = s.gifts.got.length === f.count;
+    this.hud.toast(`${f.season.item} ${s.gifts.got.length} of ${f.count}`, all ? '' : `RM ${f.season.pay}. ${f.season.name} is all over town.`, 'good', 2400);
+    if (all) {
+      this.earn(38);
+      this.xp(60);
+      this.sound.play('win');
+      this.news.push(() => this.hud.rise(f.season.greet, `Every ${f.season.item.toLowerCase()} found. RM 38 for you!`, []));
+    }
+    this.flushSave();
   }
 
   private prompt(s: Spot) {
@@ -542,10 +718,16 @@ export class Game {
       case 'kart': return 'Race go-karts';
       case 'carfree': return 'Join Car Free Morning';
       case 'rail': return `Enter ${s.name}`;
-      case 'bike': return this.player.mode === 'bike' ? 'Return the bike' : `Rent a bike, ${rm(RENT)}`;
+      case 'bike': return this.player.mode === 'bike' && !this.player.ownBike ? 'Return the bike' : `Rent a bike, ${rm(RENT)}`;
       case 'scoot': return this.player.mode === 'scoot' ? 'Return the e-skuter' : `Rent an e-skuter, ${rm(UNLOCK)}`;
       case 'batik': return 'Paint a batik';
       case 'tawar': return 'Haggle for crafts';
+      case 'club': return `Talk to ${CLUB_LIST.find((c) => c.spot === s.id)!.captain.name}`;
+      case 'work': return JOBS.find((j) => j.spot === s.id)!.name + ' job';
+      case 'home': return 'Go home';
+      case 'mart': return `Shop at ${s.name}`;
+      case 'rest': return 'Rest in the shade';
+      case 'botani': return 'Start the plant hunt';
       default: return ACTS[s.kind].ask;
     }
   }
@@ -554,17 +736,19 @@ export class Game {
     const p = this.player, sv = this.save;
     p.finishCombo();
     this.sound.play('ui');
-    if (s.kind === 'food') this.showFood(s);
+    if (s.kind === 'food') Screens.food(this, s);
     else if (s.kind === 'shop') this.showWear('top', true, s.name);
     else if (s.kind === 'rail') this.showRail(s.id.slice(5));
     else if (s.kind === 'bike') {
-      if (p.mode === 'bike') {
+      if (p.mode === 'bike' && !p.ownBike) {
         p.setMode('walk');
         this.hud.toast('Bike returned');
       } else if (sv.rm < RENT) this.broke();
       else {
         this.dropScooter();
         this.earn(-RENT);
+        p.setMode('walk');
+        p.saddle('sewa');
         p.setMode('bike');
         this.sound.play('bell');
         this.hud.toast('Bike rented', 'Get off any time to give it back.');
@@ -582,16 +766,77 @@ export class Game {
         this.hud.toast('e-Skuter unlocked', 'No pedalling, no sweat. Park it anywhere.');
         this.goal('skuter');
       }
-    } else if (s.kind === 'skate')
-      this.menu.show({ title: 'Skate Jam', tint: '#b8420f', body: jamBody(sv), foot: '<button class="btn go" data-do="start">Drop in</button>', onClick: () => (this.menu.hide(), this.startJam()) });
-    else if (s.kind === 'kart')
-      this.menu.show({ title: 'Litar Go-Kart KL', tint: '#b71f28', body: kartBody(sv), foot: '<button class="btn go" data-do="start">Start race</button>', onClick: () => (this.menu.hide(), this.startKart()) });
+    } else if (s.kind === 'skate') this.menu.show({ title: 'Skate Jam', tint: '#b8420f', body: jamBody(sv), foot: '<button class="btn go" data-do="start">Drop in</button>', onClick: () => (this.menu.hide(), this.startStreet(() => new Jam(this))) });
+    else if (s.kind === 'kart') this.menu.show({ title: 'Litar Go-Kart KL', tint: '#b71f28', body: kartBody(sv), foot: '<button class="btn go" data-do="start">Start race</button>', onClick: () => (this.menu.hide(), this.startKart()) });
     else if (s.kind === 'batik') this.boards.batik();
     else if (s.kind === 'tawar') this.boards.tawar();
-    else if (s.kind !== 'carfree') {
-      const k = s.kind, a = ACTS[k];
-      this.menu.show({ title: a.title, tint: a.tint, body: a.body(sv), foot: a.go ? `<button class="btn go" data-do="start">${a.go}</button>` : '', onClick: (d) => (this.menu.hide(), this.startAct(k, d.opt ?? '')) });
-    } else this.menu.show({ title: 'KL Car Free Morning', tint: '#0b7a4b', body: runBody(sv), onClick: (d) => (this.menu.hide(), this.startRun(d.m as Lap)) });
+    else if (s.kind === 'carfree') this.menu.show({ title: 'KL Car Free Morning', tint: '#0b7a4b', body: runBody(sv), onClick: (d) => (this.menu.hide(), this.startStreet(() => new CarFree(this, d.m as Lap))) });
+    else if (s.kind === 'club') Screens.club(this, CLUB_LIST.find((c) => c.spot === s.id)!);
+    else if (s.kind === 'work') this.askWork(JOBS.find((j) => j.spot === s.id)!.id);
+    else if (s.kind === 'home') Screens.home(this);
+    else if (s.kind === 'mart') Screens.mart(this, s.name);
+    else if (s.kind === 'rest') this.rest();
+    else if (s.kind === 'botani') this.menu.show({ title: 'Plant hunt', tint: '#386641', body: huntBody(sv), foot: '<button class="btn go" data-do="start">Start looking</button>', onClick: () => (this.menu.hide(), this.startStreet(() => new Hunt(this))) });
+    else this.askAct(s.kind);
+  }
+  /** The board for an activity: what to do, what it pays, and the button that starts it. */
+  private askAct(k: ActKind) {
+    const a = ACTS[k];
+    this.menu.show({ title: a.title, tint: a.tint, body: a.body(this.save), foot: a.go ? `<button class="btn go" data-do="start">${a.go}</button>` : '', onClick: (d) => (this.menu.hide(), this.startAct(k, d.opt ?? '')) });
+  }
+  private askWork(id: string) {
+    const j = JOBS.find((q) => q.id === id)!;
+    if (!has(this.save, id)) {
+      this.sound.play('deny');
+      return this.hud.toast(`${j.name}: not yet`, `Come back at level ${unlockLv(id)}. You are level ${lvOf(this.save)}.`, 'bad');
+    }
+    if (id in ACTS) return this.askAct(id as ActKind);
+    this.menu.show({ title: j.name, tint: '#0c7d34', body: Screens.streetJob(this.save, id), foot: id === 'rider' ? '<button class="btn" data-do="start" data-opt="masa">Time challenge</button><button class="btn go" data-do="start">Normal shift</button>' : '<button class="btn go" data-do="start">Start shift</button>', onClick: (d) => (this.menu.hide(), this.startStreet(() => (id === 'rider' ? new Rider(this, d.opt === 'masa') : new Tour(this)))) });
+  }
+  /** Sit down for a while under the mosque's verandah. */
+  private rest() {
+    this.fade(() => {
+      const p = this.player;
+      p.setMode('walk');
+      p.emote = 'sit';
+      heal(this.save, 45);
+      feed(this.save, 25);
+      this.world.sky.clock += 0.75;
+      this.hud.toast('Tenang', 'Cool marble, a breeze, no phone. Health and energy are better.', 'good', 4200);
+      this.flushSave();
+    });
+  }
+  /** His own bicycle, straight from the bag. */
+  rideOwn() {
+    const p = this.player, id = this.save.wear.bike;
+    this.menu.hide();
+    if (!this.free || id === 'sewa') return;
+    this.dropScooter();
+    p.setMode('walk');
+    p.saddle(id);
+    p.setMode('bike');
+    this.sound.play('bell');
+  }
+  /** Eat, drink or rub in something from the bag. */
+  useItem(id: string) {
+    const f = good(id), s = this.save, p = this.player;
+    if (!f || f.keep || !s.bag[id]) return;
+    if (!--s.bag[id]) delete s.bag[id];
+    this.menu.hide();
+    this.take(f);
+    p.emote = 'eat';
+    p.speed = 0;
+  }
+  /** Something goes down: energy, health, speed and breath. */
+  take(f: { name: string; energy: number; hp?: number; boost: number; stam?: boolean }) {
+    const s = this.save, p = this.player;
+    feed(s, f.energy);
+    heal(s, f.hp ?? 0);
+    this.boost = Math.max(this.boost, f.boost);
+    if (f.stam) (p.stam = p.fit.stam), (p.winded = false);
+    this.sound.play('eat');
+    this.hud.toast(f.name, [f.energy ? `Energy +${f.energy}` : '', f.hp ? `Health +${f.hp}` : '', f.stam ? 'Stamina full' : '', f.boost ? `Speed boost ${f.boost} s` : ''].filter(Boolean).join(', '), 'good');
+    this.flushSave();
   }
 
   private mount() {
@@ -600,7 +845,7 @@ export class Game {
     this.player.setMode('scoot');
     this.sound.play('check');
   }
-  private dropScooter() {
+  dropScooter() {
     if (this.player.mode === 'scoot') this.leaveScooter();
   }
   /** Stand the scooter beside the player, on whichever side has room. */
@@ -624,55 +869,39 @@ export class Game {
   }
 
   /* -------------------------------------------------------------- Activities */
-  private fade(fn: () => void) {
+  fade(fn: () => void) {
     this.fadeEl.classList.add('on');
     setTimeout(() => {
       fn();
       setTimeout(() => this.fadeEl.classList.remove('on'), 90);
     }, 290);
   }
-  private startJam() {
+  /** Begins something out in the city, once the picture has gone dark. */
+  startStreet(make: () => Street) {
     this.fade(() => {
       this.dropScooter();
-      this.player.setMode('skate');
-      this.player.place(0, -146, Math.PI);
-      this.yaw = Math.PI;
+      this.leaveStreet();
       this.setWay(null);
-      this.jam = { t: 60, score: 0, hold: 3.4 };
-      this.goal('skate');
+      this.line = null;
+      this.comboHide = 0;
+      this.hud.combo('', '', 'off');
+      this.hud.hush();
+      this.input.reset();
+      this.state = 'play';
+      this.player.emote = null;
+      this.player.setMode('walk');
+      this.player.saddle('sewa');
+      this.street = make();
+      if (this.save.wear.bike !== 'sewa' && this.player.mode === 'bike') this.player.saddle(this.save.wear.bike);
+      this.tick = 1;
     });
   }
-  private jamStep(dt: number) {
-    const j = this.jam!;
-    if (this.countdown(j, dt)) return;
-    const p = this.player.pos;
-    j.t = Math.max(0, j.t - dt);
-    if (p.x < PARK.x0 || p.x > PARK.x1 || p.z < PARK.z0 || p.z > PARK.z1) {
-      this.player.place(0, -146, Math.PI);
-      this.yaw = Math.PI;
-      this.hud.toast('Stay in the park', 'The jam counts tricks inside the fence.', 'bad');
-    }
-    // Let the last combo finish before the results come up.
-    if (j.t <= 0 && this.player.grounded && !this.player.grind) {
-      this.player.finishCombo();
-      const sc = j.score, m = JAM_TARGET.filter((q) => sc >= q).length;
-      this.jam = null;
-      this.reward('jam', m, [0, 10, 20, 35][m], sc, true);
-      if (m) this.goal('jam');
-      this.job('jam');
-      this.results('Skate Jam', '#b8420f', m, sc.toLocaleString(), m ? '' : `Bronze needs ${JAM_TARGET[0].toLocaleString()}. Chain flips into a grind to multiply.`, () => this.startJam());
-    }
-  }
-  private startRun(m: Lap) {
-    this.fade(() => {
-      this.world.sky.setTime(0, 7.05);
-      this.dropScooter();
-      this.player.setMode(m);
-      this.player.place(-8, -122.5, Math.PI / 2);
-      this.yaw = Math.PI / 2;
-      this.setWay(null);
-      this.run = { m, t: 0, hold: 3.4, cp: 0 };
-    });
+  leaveStreet() {
+    const s = this.street;
+    this.street = this.line = null;
+    s?.stop();
+    if (s) this.beam(null);
+    this.hud.count('');
   }
   private countdown(o: { hold: number }, dt: number) {
     if (o.hold <= 0) return false;
@@ -688,31 +917,7 @@ export class Game {
     }
     return o.hold > 0;
   }
-  private runStep(dt: number) {
-    const r = this.run!, p = this.player.pos;
-    if (this.world.sky.hour > 8.8) this.world.sky.setTime(0, 8.8);
-    this.beam(CPS[r.cp]);
-    if (this.countdown(r, dt)) return;
-    r.t += dt;
-    const c = CPS[r.cp];
-    if (Math.hypot(p.x - c[0], p.z - c[1]) < 11) {
-      r.cp++;
-      this.save.energy = Math.min(100, this.save.energy + 9);
-      if (r.cp < CPS.length) {
-        this.sound.play('check');
-        if (r.cp % 3 === 0) this.hud.toast('Water station', 'Energy topped up. Keep going!', 'good', 1800);
-        return;
-      }
-      const T = RUN_TARGET[r.m], m = r.t <= T[2] ? 3 : r.t <= T[1] ? 2 : r.t <= T[0] ? 1 : 0;
-      this.run = null;
-      this.beam(null);
-      this.reward('run-' + r.m, m, [5, 10, 20, 35][m], r.t, false);
-      this.goal('run');
-      this.job('lap');
-      this.results('KL Car Free Morning', '#0b7a4b', m, fmtTime(r.t), m ? '' : `Bronze is ${fmtTime(T[0])}. A teh tarik first gives you a speed boost.`, () => this.startRun(r.m));
-    }
-  }
-  private startKart() {
+  startKart() {
     this.fade(() => {
       this.dropScooter();
       this.player.group.visible = false;
@@ -774,15 +979,17 @@ export class Game {
       this.hud.combo('', '', 'off');
       this.hud.hush();
       this.state = 'act';
-      const kit: Kit = { scene: this.scene, cam: this.camera, world: this.world, sound: this.sound, input: this.input, hud: this.hud, player: this.player, save: this.save }, d = ACTS[kind], run = d.make(kit, opt);
+      const d = ACTS[kind], run = d.make(this.kit, opt);
       this.act = { kind, opt, run };
       this.input.reset();
       run.finish = (s) => {
+        const again = () => this.startAct(kind, opt), done = () => this.leaveAct();
+        if (d.work) return this.shift(d.work, s.medal, s.wage ?? 0, s.tips ?? 0, s.big, s.note, again, done);
         this.score(d.key(opt), s, d.pay, d.high);
         if (s.medal) this.goal(d.goal);
         const n = d.count(s);
         if (n) this.job(d.job, n);
-        this.results(d.title, d.tint, s.medal, s.big, s.note, () => this.startAct(kind, opt), () => this.leaveAct());
+        this.results(d.title, d.tint, s.medal, s.big, s.note, again, done);
       };
     });
   }
@@ -815,7 +1022,7 @@ export class Game {
   private hang() {
     if (this.save.batik) (this.scene.getObjectByName('batik')!.userData.cloths as Cloths).show(this.save.batik);
   }
-  private reward(key: string, m: number, pay: number, best: number, high: boolean) {
+  reward(key: string, m: number, pay: number, best: number, high: boolean) {
     const s = this.save, old = s.medals[key] ?? 0;
     // Repeat wins still pay, just less, so the first of each medal feels special.
     const amount = m > old ? pay : Math.round(pay * 0.4);
@@ -824,10 +1031,42 @@ export class Game {
     if (b === undefined || (high ? best > b : best < b)) s.best[key] = best;
     if (amount) this.earn(amount);
     this.lastPay = amount;
+    this.xp(m > old ? [0, 30, 50, 80][m] - [0, 15, 25, 0][old] : [5, 10, 13, 16][m]);
     this.flushSave();
   }
+  /** A club session is over: points on the captain's list, and perhaps the award. */
+  clubbed(c: Club, q: Session, m: number, big: string, extra: string, best: number, high: boolean, again: () => void) {
+    const r = book(this.save, c, q, m), after = (f: () => void) => () => (r.award && this.awarded(c), f());
+    this.reward('kelab-' + q.id, m, [0, 6, 10, 16][m], best, high);
+    this.job('kelab');
+    this.results(q.name, c.tint, m, big, `${extra}<span>+${r.pts} points on ${c.captain.name}'s list.</span>`, after(again), after(() => {}));
+  }
+  private awarded(c: Club) {
+    this.xp(120);
+    this.earn(30);
+    this.news.unshift(() => {
+      this.sound.play('win');
+      this.player.emote = 'cheer';
+      this.hud.rise(c.award, `${c.awardLine}`, [{ icon: 'trophy', name: `${c.name} award` }, { icon: 'cart', name: c.slot === 'shoe' ? 'Racing shoes open' : c.slot === 'bike' ? 'Carbon bikes open' : 'Pro decks open' }], 7000);
+    });
+    this.goal('kalcer');
+  }
+  /** A shift is over: wages, tips and experience. */
+  shift(id: string, m: number, wage: number, tips: number, big: string, note: string, again: () => void, done: () => void = () => {}) {
+    const s = this.save, t = tips * (has(s, 'tips') ? 2 : 1), pay = Math.round((wage + t) * 2) / 2, w = (s.work[id] ??= { n: 0, best: 0 }), key = 'kerja-' + id, j = JOBS.find((q) => q.id === id)!;
+    w.n++;
+    w.best = Math.max(w.best, pay);
+    s.medals[key] = Math.max(s.medals[key] ?? 0, m);
+    this.earn(pay);
+    this.lastPay = pay;
+    this.xp([14, 40, 50, 60][m]);
+    this.goal('kerja');
+    this.job('kerja');
+    this.flushSave();
+    this.results(j.name, '#0c7d34', m, big, `<span>${note}</span><span>Wages ${rm(wage)}, tips ${rm(t)}.</span>`, again, done);
+  }
   private lastPay = 0;
-  private results(title: string, tint: string, m: number, big: string, extra: string, again: () => void, done: () => void = () => {}) {
+  results(title: string, tint: string, m: number, big: string, extra: string, again: () => void, done: () => void = () => {}) {
     this.sound.play(m ? 'win' : 'back');
     this.player.emote = m ? 'cheer' : null;
     if (!this.act) this.hud.setPad('none');
@@ -872,7 +1111,7 @@ export class Game {
     this.pitch = clamp(this.pitch + i.lookY * k - i.y * dt * 0.8, -1.2, 0.8);
     p.emote = this.selfie ? 'peace' : null;
     if (this.selfie) p.heading = this.yaw + Math.PI;
-    p.update(dt, { x: 0, y: 0, jump: false, trick: false }, this.yaw, this.t);
+    p.update(dt, STILL, this.yaw, this.t);
     const f = this.v.set(Math.sin(this.yaw) * Math.cos(this.pitch), -Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch));
     p.group.visible = this.selfie;
     if (this.selfie) c.position.set(p.pos.x - Math.sin(this.yaw) * 1.7 + Math.cos(this.yaw) * 0.5, p.pos.y + 1.5, p.pos.z - Math.cos(this.yaw) * 1.7 - Math.sin(this.yaw) * 0.5);
@@ -902,6 +1141,7 @@ export class Game {
     this.save.photos[l.id] = img;
     if (isNew) {
       this.earn(10);
+      this.xp(25);
       this.hud.toast(`${l.name}, RM 10`, l.fact, 'good', 5200);
       if (l.id === 'klcc') this.goal('klcc');
       if (Object.keys(this.save.photos).length === LANDMARKS.length) this.goal('album');
@@ -1027,15 +1267,39 @@ export class Game {
   }
 
   /* -------------------------------------------------------------- Progress */
-  private earn(n: number) {
+  earn(n: number) {
     this.save.rm = Math.max(0, Math.round((this.save.rm + n) * 100) / 100);
     this.dirty = true;
   }
-  private goal(id: string) {
+  /** Experience, with a small number floating up from the badge. New levels wait for any menu to close. */
+  xp(n: number) {
+    if (n <= 0) return;
+    const got = gain(this.save, n);
+    this.dirty = true;
+    this.hud.xp(Math.round(n * (weak(this.save) ? 0.5 : 1)));
+    for (const lv of got) {
+      const pay = levelPay(lv), open = UNLOCKS.filter((u) => u.lv === lv), name = titleOf(lv);
+      this.earn(pay);
+      feed(this.save, 100);
+      if (lv === 10) this.goal('sepuluh');
+      this.news.push(() => {
+        this.sound.play('win');
+        this.hud.rise(`Level ${lv}`, name !== titleOf(lv - 1) ? `${name}. RM ${pay} pocket money` : `RM ${pay} pocket money, energy full`, open);
+        this.openTricks();
+      });
+    }
+    if (got.length) this.flushSave();
+  }
+  feed(n: number) {
+    feed(this.save, n);
+  }
+  goal(id: string) {
     if (this.save.done.includes(id)) return;
-    const g = GOALS.find((q) => q.id === id)!;
+    const g = GOALS.find((q) => q.id === id);
+    if (!g) return;
     this.save.done.push(id);
     this.earn(g.rm);
+    this.xp(40);
     this.sound.play('win');
     this.hud.toast(`Mission done: ${g.title}`, `${rm(g.rm)} added to your wallet.`, 'good', 4200);
     this.brief = 4.6;
@@ -1045,6 +1309,17 @@ export class Game {
     return GOALS.find((g) => !this.save.done.includes(g.id));
   }
   /** The current mission's owner says their piece, then the guide lights up. */
+  /** Seconds until Kak Mira mentions the festival, once a season. */
+  private party = 24;
+  private festival() {
+    const S = this.world.season, s = this.save;
+    if (!S || s.gifts.host === S.key) return;
+    if (s.gifts.key !== S.key) s.gifts = { key: S.key, got: [], host: '' };
+    s.gifts.host = S.key;
+    this.hud.say(this.faces.kakak, FOLK.mira.name, `${S.greet} ${S.about}`);
+    this.sound.play('ui');
+    this.dirty = true;
+  }
   private tell() {
     const g = this.mission;
     if (!g) return void (this.save.told.includes('end') || (this.save.told.push('end'), this.hud.say(this.faces.kakak, FOLK.mira.name, 'You did everything! You are the real budak bandar now. Come lepak any time.')));
@@ -1071,29 +1346,31 @@ export class Game {
     const c = g?.count?.(this.save);
     this.hud.task(g ? g.title : 'Free roam', w ? far : g ? (c ? `${c[0]} of ${c[1]}` : g.hint) : 'All missions done. Lepak!', !!w);
   }
-  private job(id: JobId, by = 1) {
+  job(id: JobId, by = 1) {
     const j = bump(this.save, id, by);
     this.dirty = true;
     if (!j) return;
     this.earn(j.rm);
+    this.xp(20);
     this.sound.play('win');
     const left = jobsOf(this.save).length - this.save.day.paid.length;
-    this.hud.toast(`Job done: ${j.title}`, `${rm(j.rm)} earned. ${left ? `${left} more today.` : 'That is all for today, syabas!'}`, 'good', 3800);
+    this.hud.toast(`Task done: ${j.title}`, `${rm(j.rm)} earned. ${left ? `${left} more today.` : 'That is all for today, syabas!'}`, 'good', 3800);
   }
-  private broke() {
+  broke() {
     this.sound.play('deny');
-    this.hud.toast('Not enough RM', 'Coins, photos and medals all pay.', 'bad');
+    this.hud.toast('Not enough RM', 'Work a shift, win a medal or snap a landmark.', 'bad');
   }
   flushSave() {
     this.dirty = false;
     return store(this.save);
   }
-  private setWay(w: Way | null) {
+  setWay(w: Way | null) {
     this.way = w;
+    this.line = null;
     // The tower jump borrows the beam for its landing spot
     if (!this.act) this.beam(w ? [w.x, w.z] : null);
   }
-  private beam(p: [number, number] | null) {
+  beam(p: [number, number] | null) {
     const b = this.world.beam;
     b.visible = !!p;
     if (p) b.position.set(p[0], 0, p[1]);
@@ -1133,16 +1410,17 @@ export class Game {
   private showPause() {
     if (this.state === 'photo') this.exitPhoto();
     if (this.state === 'ride') return;
-    const act = this.run ? 'Car Free Morning' : this.jam ? 'Skate Jam' : this.race ? 'the race' : this.act ? ACTS[this.act.kind].title : null;
+    const act = this.street ? this.street.title : this.race ? 'the race' : this.act ? ACTS[this.act.kind].title : null;
     this.input.reset();
     this.sound.play('ui');
     this.menu.show({
       title: 'Rehat sekejap', tint: '#2b4f9a', body: pauseBody(this.save, act), foot: '<button class="btn go" data-do="close">Sambung main</button>',
       onClick: (d) => {
-        if (d.do === 'map') this.showMap();
+        if (d.do === 'map') this.street ? this.menu.hide() : Screens.map(this);
         else if (d.do === 'goals') this.showGoals();
-        else if (d.do === 'acts') this.menu.show({ title: 'Activities', tint: '#7048e8', body: actsBody(this.save), onClick: (q) => q.id && this.guide(q.id) });
-        else if (d.do === 'jobs') this.menu.show({ title: "Today's jobs", tint: '#a35a0c', body: jobsBody(this.save) });
+        else if (d.do === 'acts') this.showActs();
+        else if (d.do === 'me') Screens.profile(this, 'diri');
+        else if (d.do === 'jobs') this.menu.show({ title: "Today's tasks", tint: '#a35a0c', body: jobsBody(this.save) });
         else if (d.do === 'full') document.fullscreenElement ? void document.exitFullscreen() : void goWide();
         else if (d.do === 'album') this.showAlbum();
         else if (d.do === 'wear') this.showWear('top', false, 'Wardrobe');
@@ -1152,15 +1430,49 @@ export class Game {
       },
     });
   }
+  showActs() {
+    this.menu.show({ title: 'Activities', tint: '#7048e8', body: actsBody(this.save), onClick: (q) => q.id && this.guide(q.id) });
+  }
   private quitActivity() {
     this.menu.hide();
-    this.run = this.jam = null;
-    this.beam(null);
+    if (this.street) {
+      this.leaveStreet();
+      this.player.setMode('walk');
+    }
     this.hud.count('');
     if (this.race) this.leaveKart(true);
     if (this.act) this.leaveAct();
   }
-  private guide(id: string) {
+  /* A car to anywhere */
+  callCab(kind: Ride, to: Way, fare: number) {
+    if (!this.free) return;
+    this.menu.hide();
+    this.earn(-fare);
+    this.dropScooter();
+    this.player.setMode('walk');
+    this.setWay(to);
+    this.state = 'cab';
+    this.hud.use(null);
+    this.hud.tags([]);
+    this.hud.setPad('ride');
+    this.hud.trip(false, true);
+    this.cab?.dispose();
+    this.cab = new Cab(this, kind, to);
+  }
+  arrived(c: Cab, heading: number) {
+    this.state = 'play';
+    this.yaw = heading;
+    this.pitch = 0.14;
+    this.sinceDrag = 9;
+    this.fov = this.camera.fov;
+    this.hud.trip(null);
+    this.world.sky.clock += c.kind === 'taxi' ? 0.3 : 0.15;
+    if (c.kind === 'taxi') this.xp(3);
+    this.goal('naik');
+    this.job('naik');
+    this.tick = 1;
+  }
+  guide(id: string) {
     const s = SPOTS.find((q) => q.id === id)!;
     this.setWay({ x: s.x, z: s.z, name: s.name });
     this.menu.hide();
@@ -1168,7 +1480,7 @@ export class Game {
   private showGoals() {
     this.menu.show({ title: 'Missions', tint: '#0b7a4b', body: goalsBody(this.save), onClick: (d) => d.id && this.lead(GOALS.find((g) => g.id === d.id)!) });
   }
-  private showAlbum() {
+  showAlbum() {
     this.menu.show({
       title: 'Photo album', tint: '#1667a8', body: albumBody(this.save),
       onClick: (d) => {
@@ -1177,13 +1489,16 @@ export class Game {
       },
     });
   }
-  private findPhoto(id: string) {
-    const l = LANDMARKS.find((q) => q.id === id)!, [x, , z] = l.focus[0], b = BLOCKS.find((q) => x >= q.x0 && x <= q.x1 && z >= q.z0 && z <= q.z1)!;
-    // Aim for the pavement nearest the landmark rather than its walls.
-    const px = this.player.pos;
-    const ex = clamp(px.x, b.x0 + 9.5, b.x1 - 9.5), ez = clamp(px.z, b.z0 + 9.5, b.z1 - 9.5);
+  /** The pavement nearest a landmark, coming from (x, z). */
+  viewpoint(l: Landmark, x: number, z: number) {
+    const [fx, , fz] = l.focus[0], b = BLOCKS.find((q) => fx >= q.x0 && fx <= q.x1 && fz >= q.z0 && fz <= q.z1)!;
+    const ex = clamp(x, b.x0 + 9.5, b.x1 - 9.5), ez = clamp(z, b.z0 + 9.5, b.z1 - 9.5);
     const inside = ex > b.x0 + 10 && ex < b.x1 - 10 && ez > b.z0 + 10 && ez < b.z1 - 10;
-    this.setWay({ x: ex, z: inside ? b.z1 - 9.5 : ez, name: l.name });
+    return { x: ex, z: inside ? b.z1 - 9.5 : ez };
+  }
+  private findPhoto(id: string) {
+    const l = LANDMARKS.find((q) => q.id === id)!, p = this.player.pos;
+    this.setWay({ ...this.viewpoint(l, p.x, p.z), name: l.name });
     this.menu.hide();
   }
   private showPhoto(id: string) {
@@ -1199,29 +1514,24 @@ export class Game {
       },
     });
   }
-  private showFood(s: Spot) {
-    const menu = MENUS[s.id];
-    this.menu.show({
-      title: s.name, tint: '#b8560c', body: foodBody(menu, this.save),
-      onClick: (d) => {
-        const f = menu[Number(d.i)];
-        if (this.save.rm < f.price) return this.broke();
-        this.earn(-f.price);
-        this.save.energy = Math.min(100, this.save.energy + f.energy);
-        this.boost = Math.max(this.boost, f.boost);
-        this.menu.hide();
-        this.player.emote = 'eat';
-        this.player.speed = 0;
-        this.sound.play('eat');
-        this.hud.toast(`${f.name}, sedap!`, f.boost ? `Speed boost for ${f.boost} seconds.` : `Energy +${f.energy}.`, 'good');
-        this.goal('eat');
-        this.job('eat');
-      },
-    });
+  /** Gear that only award winners may buy, over the club table. */
+  buyGear(slot: Slot, id: string, key: string) {
+    const s = this.save, it = find(slot, id);
+    if (!s.owned.includes(key)) {
+      if (s.rm < it.price) return this.broke();
+      this.earn(-it.price);
+      s.owned.push(key);
+      this.sound.play('buy');
+      this.hud.toast(it.name, 'about' in it && it.about ? it.about : '', 'good');
+      this.goal('gear');
+    }
+    s.wear[slot] = id;
+    this.player.dress(s.wear);
+    this.flushSave();
   }
-  private showWear(slot: Slot, shop: boolean, title: string) {
+  showWear(slot: Slot, shop: boolean, title: string) {
     this.menu.show({
-      title, tint: '#a3245a', body: wearBody(this.save, slot, shop, slot === 'top' && this.save.batik ? picture(this.save.batik, 160) : ''),
+      title, tint: '#a3245a', body: wearBody(this.save, slot, shop, slot === 'top' && this.save.batik ? picture(this.save.batik, 160) : '', (id) => this.pics.item(slot, id)),
       onClick: (d) => {
         const s = this.save;
         if (d.do === 'tab') return this.showWear(d.slot as Slot, shop, title);
@@ -1242,21 +1552,6 @@ export class Game {
   }
   private showRail(from: string) {
     this.menu.show({ title: `Stesen ${STATIONS.find((s) => s.id === from)!.name}`, tint: SPOT_COLORS.rail, body: `<p>Any stop, ${rm(FARE)}.</p>` + railBody(from, this.save), onClick: (d) => (this.menu.hide(), this.startRide(from, d.id!)) });
-  }
-  private showMap() {
-    this.input.reset();
-    this.menu.show({ title: 'Kuala Lumpur', tint: '#0b7a4b', cls: 'mapboard', body: placesBody(), onClick: (d) => d.spot && this.guide(d.spot) });
-    const c = this.menu.el.querySelector<HTMLCanvasElement>('#big')!, p = this.player;
-    const draw = () => bigMap(this.hud.base, c, { x: p.pos.x, z: p.pos.z, a: p.heading }, this.way, this.save.photos);
-    draw();
-    c.addEventListener('click', (e) => {
-      const x = (e.offsetX / c.clientWidth) * MW - MW / 2, z = (e.offsetY / c.clientHeight) * MH - MH / 2;
-      const near = SPOTS.map((s) => ({ s, d: Math.hypot(s.x - x, s.z - z) })).sort((a, b) => a.d - b.d)[0];
-      const w = near.d < 26 ? { x: near.s.x, z: near.s.z, name: near.s.name } : { x: clamp(x, -418, 418), z: clamp(z, -358, 358), name: placeName(x, z) };
-      this.setWay(w);
-      this.sound.play('check');
-      draw();
-    });
   }
   private showSettings() {
     const s = this.save;
@@ -1299,7 +1594,8 @@ export class Game {
       state: this.state, mode: p.mode, pos: p.pos.toArray().map((n) => +n.toFixed(2)), heading: +(p.heading % TAU).toFixed(2), speed: +p.speed.toFixed(2), grounded: p.grounded, grind: !!p.grind, bail: p.bailT > 0,
       rm: this.save.rm, energy: +this.save.energy.toFixed(1), done: this.save.done, photos: Object.keys(this.save.photos), clock: this.world.sky.label, menu: this.menu.open ? this.menu.el.dataset.title : null,
       act: this.act && { kind: this.act.kind, hold: +this.act.run.hold.toFixed(2), done: this.act.run.done },
-      run: this.run && { ...this.run }, jam: this.jam && { ...this.jam }, race: this.race && { phase: this.race.phase, lap: this.race.lap, place: this.race.place, v: +this.race.me.v.toFixed(1), prog: this.race.karts.map((k) => Math.round(k.prog)) },
+      street: this.street && { kind: this.street.kind, title: this.street.title, hold: +this.street.hold.toFixed(2), t: +this.street.t.toFixed(2) }, race: this.race && { phase: this.race.phase, lap: this.race.lap, place: this.race.place, v: +this.race.me.v.toFixed(1), prog: this.race.karts.map((k) => Math.round(k.prog)) },
+      lv: level(this.save.xp).lv, xp: +this.save.xp.toFixed(1), health: +this.save.health.toFixed(1), fit: this.save.fit, stam: +p.stam.toFixed(1), pace: +p.pace.toFixed(2),
       gpu: { calls: i.render.calls, tris: i.render.triangles, geos: i.memory.geometries, tex: i.memory.textures }, pixels: this.pixels, quality: this.quality.name,
     };
   }

@@ -2,23 +2,24 @@ import * as THREE from 'three';
 import { TAU } from '../core/util';
 import { Geo, type Col } from '../world/geo';
 import { glossGeo, pieces } from '../world/solid';
+import { BIKES, type Bike, type Board } from './items';
 
-export const boardGeo = (col: number, alt: number) => glossGeo(pieces('board', { paint: col, alt }));
+export const boardGeo = (b: Board) => glossGeo([...pieces('board', { paint: b.col, alt: b.art ? b.col : b.alt }), ...(b.art ? pieces('art/' + b.art, { art: b.alt }) : [])]);
 export const kartGeo = (col: number, alt: number) => glossGeo(pieces('kart', { paint: col, alt }));
 
-/** Bicycle split so the wheels can spin. */
-export function makeBike(mat: THREE.Material) {
-  const root = new THREE.Group(), frame = new THREE.Mesh(glossGeo(pieces('bike', { paint: 0x18b8a6 })), mat);
+/** Bicycle split so the wheels can spin. A race bike gets the aero frame and deep rims. */
+export function makeBike(mat: THREE.Material, b: Bike = BIKES[0]) {
+  const root = new THREE.Group(), frame = new THREE.Mesh(glossGeo(pieces(b.race ? 'aero' : 'bike', b.race ? { paint: b.col, alt: b.alt } : { paint: b.col, basket: b.alt })), mat);
   frame.castShadow = true;
   root.add(frame);
-  const wheel = glossGeo(pieces('wheel')), wheels = [-0.5, 0.55].map((z) => {
+  const wheel = glossGeo(pieces(b.race ? 'rimdalam' : 'wheel', b.race ? { paint: b.alt } : {})), wheels = [-0.5, 0.55].map((z) => {
     const m = new THREE.Mesh(wheel, mat);
     m.position.set(0, 0.35, z);
     m.castShadow = true;
     root.add(m);
     return m;
   });
-  return { root, wheels };
+  return { root, wheels, drop() { root.removeFromParent(), frame.geometry.dispose(), wheel.dispose(); } };
 }
 
 /** Electric scooter: the front half turns with the bars. `kick` stands it on its side stand. */

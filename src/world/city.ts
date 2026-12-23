@@ -2,6 +2,8 @@ import { TAU } from '../core/util';
 import { Block, BLOCKS, RAIL, ROUTE_START, roadH, roadV, SPOTS, STATIONS, XS, ZS } from './layout';
 import { Chunk, LED_SIGNS } from './mats';
 import type { Build } from './landmarks';
+import { dropPoints } from './drops';
+import { arms } from './traffic';
 import { bench, bin, bush, condo, crown, Ctx, lamp, office, parkedCar, planter, shopRow, table, tree } from './props';
 
 const spotClear = (x: number, z: number, r: number) =>
@@ -49,8 +51,9 @@ export function offices(b: Block, ch: Chunk, k: Build) {
       office(ch, k, x + sx * (48 - w / 2), z + sz * (48 - d / 2), w, d, k.rng.range(24, near < 200 ? 74 : 52));
       if (k.rng.chance(0.4)) ch.sign(k.rng.pick(LED_SIGNS), x + sx * (48 - w / 2), 14, z + sz * 48 + sz * 0.2, 12, 5, sz > 0 ? 0 : Math.PI);
     }
+  dropPoints(b, ch, k);
   for (let i = 0; i < 5; i++) {
-    planter(ch, k, x, z - 32 + i * 16, 1.6, 6);
+    if (i < 4) planter(ch, k, x, z - 32 + i * 16, 1.6, 6);
     if (i !== 2) planter(ch, k, x - 32 + i * 16, z, 6, 1.6);
   }
   for (const [dx, dz] of [[-5, -8], [5, 8], [-5, 24], [5, -24]]) bench(ch, k, x + dx, z + dz, 'z');
@@ -67,10 +70,11 @@ export function condos(b: Block, ch: Chunk, k: Build) {
   ch.water.flat(x + 13.5, z + 18, x + 34.5, z + 30, 0.5, 0x4fc3e0);
   k.col.box(x + 24, z + 24, 21, 12, 2.5);
   ch.mark.flat(x - 6, z - 49, x + 2, z + 49, 0.16, 0x9a9c9b);
-  for (let i = 0; i < 5; i++) if (k.rng.chance(0.7)) parkedCar(ch, k, x - 10, z - 14 + i * 5, Math.PI / 2);
+  dropPoints(b, ch, k);
+  for (let i = 0; i < 4; i++) if (k.rng.chance(0.7)) parkedCar(ch, k, x - 10, z - 9 + i * 5, Math.PI / 2);
   for (let i = 0; i < 24; i++) {
     const X = x + k.rng.range(-46, 46), Z = z + k.rng.range(-46, 46);
-    if (Math.abs(X - x + 2) < 8 || k.col.inside(X, 1, Z, 2.4)) continue;
+    if (Math.abs(X - x + 2) < 8 || Math.hypot(X - x - 15, Z - z + 14) < 6 || Math.hypot(X - x + 12, Z - z - 18) < 5 || Math.hypot(X - x + 12, Z - z + 17) < 5 || k.col.inside(X, 1, Z, 2.4)) continue;
     k.rng.chance(0.7) ? tree(ch, k, X, Z, k.rng.range(0.9, 1.4)) : bush(ch, k, X, Z, 1.4);
   }
 }
@@ -122,7 +126,13 @@ export function roads(ch: Chunk[], k: Ctx) {
     const q = (t0: number, t1: number, o0: number, o1: number, col: number) =>
       horiz ? c.flat(ax + t0, az + o0, ax + t1, az + o1, Y, col) : c.flat(ax + o0, az + t0, ax + o1, az + t1, Y, col);
     for (let t = 14; t < 104; t += 8) q(t, t + 4, -0.09, 0.09, L);
-    for (const s of [-1, 1]) q(12, 108, s * 6.35 - 0.07, s * 6.35 + 0.07, YL);
+    for (const s of [-1, 1]) {
+      q(12, 108, s * 6.35 - 0.07, s * 6.35 + 0.07, YL);
+      // Two lanes each way, solid near the lights
+      const a = s > 0 ? 24 : 34, b = s > 0 ? 86 : 96;
+      for (let t = a; t < b; t += 7.5) q(t, t + 2.6, s * 3.38 - 0.06, s * 3.38 + 0.06, L);
+      for (const e of [0, 1]) if ((e === 1) === (horiz ? s < 0 : s > 0)) q(e ? 94 : 13, e ? 107 : 26, s * 3.38 - 0.06, s * 3.38 + 0.06, L);
+    }
     for (const e of [0, 1]) {
       const base = e ? 108.6 : 8.4;
       for (let o = -6; o < 6; o += 1.5) q(base, base + 3, o + 0.3, o + 1.1, L);
@@ -132,6 +142,18 @@ export function roads(ch: Chunk[], k: Ctx) {
   XS.forEach((x, i) => ZS.forEach((z, j) => {
     if (i < 7 && roadH(i, j)) seg(x, z, true);
     if (j < 6 && roadV(i, j)) seg(x, z, false);
+    if (arms(i, j) < 3) return;
+    // Petak kuning: keep it clear, everybody. Nobody does.
+    const c = chunkFor(x + 1, z + 1).mark, R = 6.4, line = (ax: number, az: number, bx: number, bz: number, w: number) => {
+      const l = Math.hypot(bx - ax, bz - az), nx = (-(bz - az) / l) * w, nz = ((bx - ax) / l) * w;
+      c.quad([ax - nx, Y, az - nz], [ax + nx, Y, az + nz], [bx + nx, Y, bz + nz], [bx - nx, Y, bz - nz], YL);
+    };
+    for (let q = -5; q <= 5; q++) {
+      const o = q * 2.1, a = Math.max(-R, -R - o), b = Math.min(R, R - o);
+      line(x + a, z + a + o, x + b, z + b + o, 0.09);
+      line(x + a, z - a - o, x + b, z - b - o, 0.09);
+    }
+    for (const s of [-1, 1]) line(x - R, z + s * R, x + R, z + s * R, 0.1), line(x + s * R, z - R, x + s * R, z + R, 0.1);
   }));
   void k;
 }
