@@ -125,18 +125,27 @@ export const LANDMARKS: Landmark[] = [
   { id: 'bts', name: 'Berjaya Times Square', short: 'Times Square', fact: 'This twin-tower mall has a roller coaster inside.', focus: [[120, 50, 180], [120, 18, 180]], max: 240 },
 ];
 
-export type SpotKind = 'food' | 'shop' | 'skate' | 'kart' | 'carfree' | 'rail' | 'bike';
+export type SpotKind = 'food' | 'shop' | 'skate' | 'kart' | 'carfree' | 'rail' | 'bike' | 'scoot' | 'batik' | 'busk' | 'tawar' | 'raga' | 'terjun' | 'perahu' | 'tarik';
 export interface Spot {
   id: string;
   kind: SpotKind;
   name: string;
   x: number;
   z: number;
+  /** Which way the stand behind it faces. */
+  a?: number;
 }
 export const SPOTS: Spot[] = [
   { id: 'skate', kind: 'skate', name: 'Taman Skate Bandar', x: 40, z: -139 },
   { id: 'kart', kind: 'kart', name: 'Litar Go-Kart KL', x: 300, z: 249 },
   { id: 'carfree', kind: 'carfree', name: 'KL Car Free Morning', x: -8, z: -110.6 },
+  { id: 'batik', kind: 'batik', name: 'Studio Batik Pasar Seni', x: -384, z: 212.8 },
+  { id: 'busk', kind: 'busk', name: 'Busking Kasturi Walk', x: -317, z: 153 },
+  { id: 'tawar', kind: 'tawar', name: 'Tawar-menawar Kraf', x: -316.6, z: 188 },
+  { id: 'raga', kind: 'raga', name: 'Gelanggang Sepak Raga', x: -155, z: -254.6 },
+  { id: 'terjun', kind: 'terjun', name: 'KL Tower Jump', x: -113, z: -10.4 },
+  { id: 'perahu', kind: 'perahu', name: 'Perahu Angsa Tasik Perdana', x: -366, z: 280.4 },
+  { id: 'tarik', kind: 'tarik', name: 'Pertandingan Teh Tarik', x: 85, z: 102 },
   { id: 'mamak', kind: 'food', name: 'Mamak Bukit Bintang', x: 100, z: 101 },
   { id: 'nasilemak', kind: 'food', name: 'Nasi Lemak Kampung Baru', x: -132, z: -258 },
   { id: 'alor', kind: 'food', name: 'Gerai Jalan Alor', x: 6, z: 63.5 },
@@ -148,6 +157,12 @@ export const SPOTS: Spot[] = [
   { id: 'bike1', kind: 'bike', name: 'Sewa Basikal KLCC', x: 262, z: -150 },
   { id: 'bike2', kind: 'bike', name: 'Sewa Basikal Merdeka', x: -352, z: 100 },
   { id: 'bike3', kind: 'bike', name: 'Sewa Basikal TRX', x: 236, z: 141 },
+  { id: 'scoot1', kind: 'scoot', name: 'e-Skuter KLCC', x: 229.5, z: -221.5, a: -Math.PI / 2 },
+  { id: 'scoot2', kind: 'scoot', name: 'e-Skuter Bukit Bintang', x: 151, z: 75.2, a: 0 },
+  { id: 'scoot3', kind: 'scoot', name: 'e-Skuter Kampung Baru', x: -145, z: -252.3, a: 0 },
+  { id: 'scoot4', kind: 'scoot', name: 'e-Skuter Pasar Seni', x: -309.8, z: 164, a: -Math.PI / 2 },
+  { id: 'scoot5', kind: 'scoot', name: 'e-Skuter TRX', x: 250, z: 140.6, a: 0 },
+  { id: 'scoot6', kind: 'scoot', name: 'e-Skuter Tasik Perdana', x: -330, z: 250.7, a: Math.PI },
   ...STATIONS.map((s): Spot => ({ id: 'rail-' + s.id, kind: 'rail', name: 'Stesen ' + s.name, x: s.ex, z: s.ez })),
 ];
 

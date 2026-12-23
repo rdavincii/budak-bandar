@@ -21,6 +21,30 @@ export function makeBike(mat: THREE.Material) {
   return { root, wheels };
 }
 
+/** Electric scooter: the front half turns with the bars. `kick` stands it on its side stand. */
+export function makeScooter(mat: THREE.Material, paint = 0x6d3fe0) {
+  const root = new THREE.Group(), front = new THREE.Group(), add = (to: THREE.Object3D, name: string, y = 0, z = 0) => {
+    const m = new THREE.Mesh(glossGeo(pieces(name, { paint })), mat);
+    m.position.set(0, y, z);
+    m.castShadow = true;
+    to.add(m);
+    return m;
+  };
+  add(root, 'skuter');
+  add(front, 'depan');
+  root.add(front);
+  const wheels = [add(root, 'roda', 0.112, -0.45), add(front, 'roda', 0.112, 0.485)];
+  // Turning happens about the raked steering column, not about the middle of the scooter.
+  const axis = new THREE.Vector3(0, 0.845, -0.09).normalize(), pivot = new THREE.Vector3(0, 0.255, 0.412);
+  return {
+    root, wheels,
+    turn(a: number) {
+      front.quaternion.setFromAxisAngle(axis, a);
+      front.position.copy(pivot).applyQuaternion(front.quaternion).negate().add(pivot);
+    },
+  };
+}
+
 /** Light bicycle for crowds and hire stands. */
 export function drawBike(g: Geo, W: Col) {
   const D = 0x2b3035;

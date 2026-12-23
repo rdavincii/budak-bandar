@@ -176,7 +176,7 @@ function leafTexture() {
 }
 
 export type SignStyle = [bg: string, fg: string, font?: string];
-const SIGN_W = 256, SIGN_H = 64, COLS = 4, ROWS = 16;
+const SIGN_W = 256, SIGN_H = 64, COLS = 4, ROWS = 17;
 const SIGNS: Record<string, SignStyle> = {
   'KEDAI KOPI SIN HENG': ['#b3261e', '#ffe9a8'], 'RESTORAN MAMAK': ['#0b7a4b', '#ffffff'], 'NASI KANDAR': ['#f2b705', '#b3261e'], 'KLINIK KITA': ['#ffffff', '#0a6ebd'],
   'GUNTING RAMBUT': ['#1c3f94', '#ffffff'], 'DOBI EKSPRES': ['#19a7ce', '#ffffff'], 'RUNCIT ALI': ['#e2383f', '#ffffff'], 'TOMYAM KAMPUNG': ['#e85d04', '#fff3b0'],
@@ -192,6 +192,9 @@ const SIGNS: Record<string, SignStyle> = {
   'NASI LEMAK': ['#2d6a4f', '#ffffff'], 'SEWA BASIKAL': ['#0a6ebd', '#ffffff'], 'STESEN': ['#0a3d91', '#ffffff'], 'KIOSK': ['#264653', '#e9c46a'],
   'STADIUM MERDEKA': ['#1d3557', '#ffffff'], 'MENARA KL': ['#0b7a4b', '#ffffff'], 'AWAS': ['#ffc61a', '#14181f'], 'KOPITIAM': ['#4a2511', '#f8e1b7'],
   'ELEKTRIK LIM': ['#0077b6', '#ffffff'], 'KEDAI KASUT': ['#6a040f', '#ffffff'], 'GAJET': ['#111111', '#00f5d4'], 'KARAOKE': ['#7209b7', '#ffffff'],
+  'STUDIO BATIK': ['#7048e8', '#ffffff'], 'KRAF TANGAN': ['#8a4b14', '#ffe3bd'], 'KEDAI WAU': ['#c2185b', '#ffe600'], 'LABU SAYONG': ['#22262b', '#e8c35a'],
+  'KL TOWER JUMP': ['#0d3b9e', '#ffc61a'], 'PERAHU ANGSA': ['#1b75bb', '#ffffff'], 'GELANGGANG RAGA': ['#0b7a4b', '#ffc61a'], 'KASTURI WALK': ['#7a4b2a', '#ffe9a8'],
+  'e-SKUTER': ['#4a22b8', '#ffffff'],
 };
 const signUV = new Map<string, [number, number, number, number]>();
 
@@ -326,8 +329,9 @@ export class Chunk {
     step(0);
   }
   /** Drop in a Sculta model. `tint` colours its paintable parts. */
-  stamp(name: string, x: number, y: number, z: number, rot: number, tint: Col = 0xffffff, layer: 'solid' | 'fine' = 'fine', scale = 1) {
+  stamp(name: string, x: number, y: number, z: number, rot: number, tint: Col = 0xffffff, layer: 'solid' | 'fine' = 'fine', scale = 1, skip = '') {
     for (const p of parts(name)) {
+      if (skip.includes(p.slot)) continue;
       const c = p.rgb!, dark = (v: number) => Math.max(v, 0.022);
       const col = p.slot === 'tint' || p.slot === 'paint' ? rgb(tint) : ([dark(c[0]), dark(c[1]), dark(c[2]), 0] as const);
       this.g[layer].mesh(p, x, y, z, rot, p.slot === 'wood' ? as(SURF.wood, [c[0] * 1.5, c[1] * 1.8, c[2] * 2]) : col, scale);

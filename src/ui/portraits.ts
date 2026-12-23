@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import { assemble, figureMat, type Palette } from '../play/figure';
 import { BONES, REST, solve } from '../play/rig';
+import { GIFTS } from '../play/acts/tawar';
+import { waus } from '../world/crafts';
 import { parts } from '../world/models';
+import { glossGeo, pieces } from '../world/solid';
 
 const LOOK: Record<string, { pal: Palette; bg: number }> = {
   abang: { bg: 0x2f7f86, pal: { skin: 0xb07a50, top: 0xe2383f, low: 0x2b3a55, hair: 0x17110f, eye: 0x120c0a, lip: 0x8f4238, brow: 0x1b1412 } },
@@ -38,6 +41,38 @@ export function portraits(r: THREE.WebGLRenderer, env: THREE.Texture | null): Re
     m.dispose();
     depth.dispose();
     U.uFace.value.dispose();
+  }
+  r.setPixelRatio(pr);
+  r.setSize(size.x, size.y, false);
+  return out;
+}
+
+/** Pictures of the craft goods for the haggling board. */
+export function gifts(r: THREE.WebGLRenderer, gloss: THREE.Material): Record<string, string> {
+  const S = 240, out: Record<string, string> = {}, size = r.getSize(new THREE.Vector2()), pr = r.getPixelRatio(), cam = new THREE.PerspectiveCamera(24, 1, 0.05, 20), box = new THREE.Box3(), c = new THREE.Vector3(), e = new THREE.Vector3();
+  r.setPixelRatio(1);
+  r.setSize(S, S, false);
+  for (const { id } of GIFTS) {
+    const scene = new THREE.Scene(), sun = new THREE.DirectionalLight(0xfff2dc, 2.4), m = id === 'wau' ? waus([{ x: 0, y: 0, z: 0, rot: 0.25, h: 0.6 }]) : new THREE.Mesh(glossGeo(pieces(id, { paint: id === 'labu' ? 0x23272c : 0xb3202f })), gloss);
+    scene.background = new THREE.Color({ wau: 0x3566b0, labu: 0xb5732e, congkak: 0x2f7f86, gasing: 0x2a8a5c, kompang: 0x7a4d94, raga: 0x3566b0 }[id]);
+    sun.position.set(1.5, 3, 2.5);
+    if (id === 'congkak') m.rotation.y = 0.35;
+    if (id === 'kompang') m.rotation.y = 0.45;
+    m.castShadow = false;
+    scene.add(m, sun, new THREE.HemisphereLight(0xffffff, 0xb0a090, 1.5));
+    m.updateMatrixWorld();
+    box.setFromObject(m);
+    box.getCenter(c);
+    box.getSize(e);
+    const d = Math.max(e.x, e.y, e.z) * (id === 'congkak' ? 1.95 : 2.9);
+    cam.position.set(c.x + d * 0.22, c.y + d * (id === 'wau' ? 0.05 : id === 'congkak' ? 0.95 : 0.4), c.z + d);
+    cam.lookAt(c);
+    r.render(scene, cam);
+    const q = document.createElement('canvas');
+    q.width = q.height = S;
+    q.getContext('2d')!.drawImage(r.domElement, 0, 0);
+    out[id] = q.toDataURL('image/jpeg', 0.88);
+    m.geometry.dispose();
   }
   r.setPixelRatio(pr);
   r.setSize(size.x, size.y, false);

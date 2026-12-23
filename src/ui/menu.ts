@@ -2,7 +2,7 @@ import type { SaveData } from '../core/save';
 import { owns } from '../core/save';
 import { BONUS, jobsOf } from '../play/daily';
 import { fmtTime } from '../core/util';
-import { GOALS, JAM_TARGET, MEDALS, RUN_TARGET } from '../play/goals';
+import { ACTIVITIES, GOALS, JAM_TARGET, MEDAL_KEYS, MEDALS, RUN_TARGET } from '../play/goals';
 import { CATALOG, Food, Slot, SLOT_NAMES } from '../play/items';
 import { LANDMARKS, SPOTS, STATIONS } from '../world/layout';
 import { SPOT_COLORS } from '../world/world';
@@ -66,17 +66,18 @@ export class Menu {
 
 /* ---------------------------------------------------------------- Screen markup */
 export const pauseBody = (s: SaveData, activity: string | null) => {
-  const jobs = jobsOf(s), gold = Object.values(s.medals).filter((m) => m).length;
-  return `<div class="me"><span class="chip">${icon('wallet')}${rm(s.rm)}</span><span class="chip">${icon('flag')}Mission ${Math.min(GOALS.length, s.done.length + 1)} of ${GOALS.length}</span><span class="chip">${icon('sun')}Day ${s.day.streak} streak</span><span class="chip">${medal(3)}${gold} of 5 medals</span></div>
+  const jobs = jobsOf(s), won = MEDAL_KEYS.filter((k) => s.medals[k]).length;
+  return `<div class="me"><span class="chip">${icon('wallet')}${rm(s.rm)}</span><span class="chip">${icon('flag')}Mission ${Math.min(GOALS.length, s.done.length + 1)} of ${GOALS.length}</span><span class="chip">${icon('sun')}Day ${s.day.streak} streak</span>${document.fullscreenEnabled ? `<button class="chip" data-do="full">${icon('full')}Full screen</button>` : ''}</div>
   <div class="tiles">
     <button data-do="map">${icon('map')}<b>City map</b></button>
+    <button data-do="acts">${icon('trophy')}<b>Activities</b><small>${won} of ${MEDAL_KEYS.length} medals</small></button>
     <button data-do="goals">${icon('flag')}<b>Missions</b><small>${s.done.length} of ${GOALS.length}</small></button>
     <button data-do="jobs">${icon('list')}<b>Today's jobs</b><small>${s.day.paid.length} of ${jobs.length}</small></button>
     <button data-do="album">${icon('album')}<b>Photo album</b><small>${Object.keys(s.photos).length} of ${LANDMARKS.length}</small></button>
     <button data-do="wear">${icon('shirt')}<b>Wardrobe</b></button>
     <button data-do="settings">${icon('gear')}<b>Settings</b></button>
     <button data-do="help">${icon('help')}<b>How to play</b></button>
-    ${activity ? `<button class="warn" data-do="quit">${icon('close')}<b>Leave</b><small>${esc(activity)}</small></button>` : document.fullscreenEnabled ? `<button data-do="full">${icon('full')}<b>Full screen</b></button>` : ''}
+    ${activity ? `<button class="warn" data-do="quit">${icon('close')}<b>Leave</b><small>${esc(activity)}</small></button>` : ''}
   </div>`;
 };
 
@@ -88,6 +89,7 @@ export const goalsBody = (s: SaveData) => {
   <strong>${rm(g.rm)}</strong>${!ok && (g.spot || g.photo) ? `<button class="btn mini" data-do="go" data-id="${g.id}">Guide me</button>` : ''}</li>`;
   }).join('')}</ul>`;
 };
+export const actsBody = (s: SaveData) => `<ul class="goals acts">${ACTIVITIES.map((a) => `<li><i>${icon(a.icon)}</i><div><b>${a.name}</b><span>${a.about}</span></div><span class="won">${a.keys.map((k) => medal(s.medals[k] ?? 0)).join('')}</span><button class="btn mini" data-do="go" data-id="${a.spot}">Guide me</button></li>`).join('')}</ul>`;
 const jobList = (s: SaveData) => `<ul class="goals">${jobsOf(s).map((j) => {
   const n = s.day.n[j.id] ?? 0, ok = s.day.paid.includes(j.id);
   return `<li class="${ok ? 'ok' : ''}"><i>${ok ? icon('check') : icon('list')}</i><div><b>${j.title}</b><span class="track"><i style="width:${Math.round((n / j.n) * 100)}%"></i></span></div><span>${Math.floor(n).toLocaleString()} of ${j.n.toLocaleString()}${j.unit ?? ''}</span><strong>${rm(j.rm)}</strong></li>`;
@@ -108,17 +110,19 @@ export const foodBody = (menu: Food[], s: SaveData) => `<ul class="menu">${menu.
   <li><div><b>${f.name}</b><span>${f.desc}</span><em>${icon('bolt')}+${f.energy}${f.boost ? ` and speed boost` : ''}</em></div>
   <button class="btn" data-do="eat" data-i="${i}" ${s.rm < f.price ? 'disabled' : ''}>${rm(f.price)}</button></li>`).join('')}</ul>`;
 
-const swatch = (it: { id: string; main?: number; col?: number; alt?: number; style?: string }) => {
+const swatch = (it: { id: string; main?: number; col?: number; alt?: number; style?: string }, img = '') => {
+  if (img) return `<i class="swatch" style="background:center/cover url(${img})"></i>`;
   const a = hex(it.main ?? it.col ?? 0x59636b), b = hex(it.alt ?? it.main ?? it.col ?? 0x59636b);
   const bg = it.id === 'none' ? 'repeating-linear-gradient(45deg,#59636b 0 3px,transparent 3px 8px)' : it.style === 'stripes' ? `repeating-linear-gradient(90deg,${a} 0 9px,${b} 9px 15px)` : it.style === 'batik' ? `radial-gradient(${b} 24%,transparent 27%) 0 0/12px 12px,${a}` : `linear-gradient(135deg,${a} 62%,${b} 62%)`;
   return `<i class="swatch" style="background:${bg}"></i>`;
 };
-export const wearBody = (s: SaveData, slot: Slot, shop: boolean) => `
+export const wearBody = (s: SaveData, slot: Slot, shop: boolean, own = '') => `
   <nav class="tabs">${(Object.keys(CATALOG) as Slot[]).map((k) => `<button data-do="tab" data-slot="${k}" aria-pressed="${k === slot}">${SLOT_NAMES[k]}</button>`).join('')}</nav>
   <div class="racks">${CATALOG[slot].map((it) => {
     const has = owns(s, slot, it.id), on = s.wear[slot] === it.id;
+    if (!has && 'made' in it) return `<div class="item lock">${swatch(it)}<b>${it.name}</b><small>${icon('brush')}Paint it at Pasar Seni</small></div>`;
     if (!has && !shop) return `<div class="item lock">${swatch(it)}<b>${it.name}</b><small>${icon('lock')}At Kedai Bundle</small></div>`;
-    return `<button class="item ${on ? 'on' : ''}" data-do="${has ? 'put' : 'buy'}" data-id="${it.id}" ${!has && s.rm < it.price ? 'disabled' : ''}>${swatch(it)}<b>${it.name}</b><small>${on ? 'Wearing' : has ? 'Put on' : rm(it.price)}</small></button>`;
+    return `<button class="item ${on ? 'on' : ''}" data-do="${has ? 'put' : 'buy'}" data-id="${it.id}" ${!has && s.rm < it.price ? 'disabled' : ''}>${swatch(it, 'made' in it ? own : '')}<b>${it.name}</b><small>${on ? 'Wearing' : has ? 'Put on' : rm(it.price)}</small></button>`;
   }).join('')}</div>`;
 
 export const railBody = (from: string, s: SaveData) => `<ol class="line">${STATIONS.map((t) => `<li class="${t.id === from ? 'here' : ''}">
@@ -149,9 +153,11 @@ export const helpBody = (touch: boolean) => `<ul class="help">
   <li><i>${icon('walk')}</i><div><b>${touch ? 'Left thumb to move' : 'WASD or arrows'}</b><span>${touch ? 'Drag anywhere on the left. Push further to run.' : 'Hold Shift to walk slowly.'}</span></div></li>
   <li><i>${icon('selfie')}</i><div><b>${touch ? 'Right thumb to look' : 'Drag to look'}</b><span>${touch ? 'Drag any empty space on the right.' : 'Any empty space, with the mouse.'}</span></div></li>
   <li><i>${icon('skate')}</i><div><b>Skate${touch ? '' : ' (Q)'}</b><span>On or off your board, anywhere.${touch ? '' : ' Space to ollie, F for tricks.'}</span></div></li>
+  <li><i>${icon('boost')}</i><div><b>Boost${touch ? '' : ' (R)'}</b><span>A burst of speed on your board. Ready again after 6 seconds.</span></div></li>
+  <li><i>${icon('scoot')}</i><div><b>e-Skuter</b><span>Rent one at a purple stand. Park it anywhere and come back to it.</span></div></li>
   <li><i>${icon('camera')}</i><div><b>Photo${touch ? '' : ' (C)'}</b><span>Landmarks pay RM 10 the first time.</span></div></li>
   <li><i>${icon('flag')}</i><div><b>Mission card</b><span>Tap it for a yellow beam to follow.</span></div></li>
-  <li><i>${icon('chat')}</i><div><b>Yellow button${touch ? '' : ' (E)'}</b><span>Eat, shop, race, ride or say hi.</span></div></li></ul>`;
+  <li><i>${icon('chat')}</i><div><b>Yellow button${touch ? '' : ' (E)'}</b><span>Shows up${touch ? ' by your right thumb' : ''} when you can eat, shop, play, ride or say hi.</span></div></li></ul>`;
 
 export const placesBody = () => `<div class="mapwrap"><canvas id="big" aria-label="Map of the city"></canvas></div>
   <div class="places">${SPOTS.map((s) => `<button data-do="go" data-spot="${s.id}"><i style="background:${SPOT_COLORS[s.kind]}"></i>${esc(s.name)}</button>`).join('')}</div>`;

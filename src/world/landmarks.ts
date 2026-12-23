@@ -3,6 +3,7 @@ import { TAU, smooth } from '../core/util';
 import { Block, KERB } from './layout';
 import { Geo, mul, rgb, type Col, type RGB } from './geo';
 import { Chunk, flagTexture, poolTexture } from './mats';
+import { craftStall, studio, waus } from './crafts';
 import { bench, bikes, bin, bush, Ctx, lanterns, palm, planter, shopRow, stall, table, tree } from './props';
 
 export type Anim = (t: number, dt: number, night: number) => void;
@@ -269,6 +270,11 @@ function kltower(b: Block, ch: Chunk, k: Build) {
   ch.sign('MENARA KL', x, y + 3.4, z + 12.4, 6, 1.5, 0, true);
   ch.solid.box(x - 2.8, y, z + 12.3, 0.2, 3, 0.2, 0x59636b);
   ch.solid.box(x + 2.8, y, z + 12.3, 0.2, 3, 0.2, 0x59636b);
+  stall(ch, k, -113, -12.9, 0, 'KL TOWER JUMP', 0x0d3b9e, false);
+  for (const s of [-1, 1]) {
+    ch.solid.cyl(-113 + s * 2.2, 0.12, -12.4, 0.05, 0.04, 4.4, 0xc4ccd4, 10);
+    ch.solid.quad2([-113 + s * 2.2 + 0.05, 1.4, -12.4], [-113 + s * 2.2 + 0.85, 1.7, -12.36], [-113 + s * 2.2 + 0.75, 4.2, -12.36], [-113 + s * 2.2 + 0.05, 4.45, -12.4], s > 0 ? 0xffc61a : 0xe2383f);
+  }
   for (let i = 0; i < 80; i++) {
     const a = k.rng.range(0, TAU), r = k.rng.range(17, 46), dx = Math.sin(a) * r, dz = Math.cos(a) * r;
     if (Math.abs(dx) < 4.5 || (Math.abs(dz) < 4.5 && dx > 0)) continue;
@@ -416,6 +422,12 @@ function pavilion(b: Block, ch: Chunk, k: Build) {
   ch.glow.box(mx, 3.75, mz, 20, 0.08, 0.2, 0xf4fbff);
   ch.lightPool(mx, mz, 13, 0xfff0d0);
   stall(ch, k, 100, 98.6, 0, 'TEH TARIK', 0xffc61a);
+  // Steel counter for the teh tarik contest
+  ch.solid.box(85, 0.12, 99.7, 2.5, 0.84, 0.62, 0x8a4b14, { top: 0x8a4b14 });
+  ch.solid.box(85, 0.12, 99.7, 2.56, 0.1, 0.68, 0x2b2f33);
+  ch.solid.box(85, 0.99, 99.7, 2.66, 0.05, 0.74, 0xd7dde2);
+  ch.sign('TEH TARIK KAW', 85, 0.58, 100.02, 2.2, 0.55);
+  k.col.box(85, 99.7, 2.7, 0.8, 1.1);
   for (let i = 0; i < 5; i++) planter(ch, k, 112 + i * 5, 103, 3.4, 1.2);
   for (const z of [80, 96, 104]) palm(ch, k, 162, z);
 }
@@ -450,8 +462,8 @@ function bts(b: Block, ch: Chunk, k: Build) {
 function dataran(b: Block, ch: Chunk, k: Build) {
   const BR = 0xb5623f, CR = 0xf0dfc0, CU = 0x9a6b3e;
   ch.solid.flat(b.x0 + 11.5, b.z0 + 11.5, b.x1 - 11.5, b.z1 - 11.5, 0.14, PAVE);
-  ch.mark.flat(-406, 15, -346, 90, 0.17, 0x7fc458);
-  for (let i = 0; i < 5; i++) ch.mark.flat(-406 + i * 12, 15, -400 + i * 12, 90, 0.18, 0x74b84f);
+  // Mown stripes side by side, level with the paving so feet and skateboards stay above them.
+  for (let i = 0; i < 10; i++) ch.mark.flat(-406 + i * 6, 15, -400 + i * 6, 90, 0.145, i % 2 ? 0x7fc458 : 0x74b84f);
   const x = -321, z = 60, len = 92, w = 13, f = x - w / 2;
   ch.solid.box(x, KERB, z, w, 11.6, len, BR, { shade: 0.85, top: 0x8f5a44 });
   ch.solid.box(x, 5.8, z, w + 0.5, 0.5, len + 0.5, CR);
@@ -496,11 +508,11 @@ function dataran(b: Block, ch: Chunk, k: Build) {
     ch.solid.cyl(f - 0.6, KERB, tz, 2.6, 2.4, 16, BR, 10);
     for (const y of [5.8, 11.7, 15.6]) ch.solid.cyl(f - 0.6, y, tz, 2.9, 2.9, 0.5, CR, 10);
     onion(f - 0.6, 16.2, tz, 2.5);
-    k.col.circle(f - 0.6, tz, 2.7);
+    k.col.circle(f - 0.6, tz, 2.7, 21);
     onion(x, 12.6, z + s * 44, 2.2);
   }
-  k.col.box(x, z, w, len);
-  k.col.box(cx, z, 7, 7);
+  k.col.box(x, z, w, len, 12.8);
+  k.col.box(cx, z, 7, 7, 32);
   // Flagpole and flag
   const px = -388, pz = 98, H = 40;
   ch.solid.cyl(px, 0.1, pz, 3.4, 3, 0.8, 0xe9e4d8, 12);
@@ -545,7 +557,7 @@ function jamek(b: Block, ch: Chunk, k: Build) {
   const band = (cx: number, cz: number, w: number, d: number, h: number) => {
     for (let y = 0; y < h; y += 1) ch.solid.box(cx, KERB + y, cz, w, 1, d, Math.round(y) % 2 ? W : BR, { noTop: y < h - 1, top: W });
     ch.solid.box(cx, KERB + h, cz, w + 0.6, 0.5, d + 0.6, W);
-    k.col.box(cx, cz, w, d);
+    k.col.box(cx, cz, w, d, KERB + h + 0.5);
   };
   const arches = (cx: number, cz: number, len: number, n: number, rot: number, h: number) =>
     ch.at(cx, KERB, cz, rot, () => {
@@ -561,6 +573,7 @@ function jamek(b: Block, ch: Chunk, k: Build) {
   const dome = (dx: number, dz: number, r: number, y: number) => {
     ch.solid.cyl(x + dx, y, z + dz, r, r, 1.2, W, 14);
     ch.solid.lathe(x + dx, y + 1.2, z + dz, [[r * 0.98, 0], [r * 1.05, r * 0.4], [r * 0.85, r * 0.9], [r * 0.4, r * 1.25], [r * 0.08, r * 1.45], [0.02, r * 1.9]], W, { seg: 14, smooth: true, cap: false });
+    k.col.circle(x + dx, z + dz, r, y + 1 + r * 1.3);
   };
   dome(0, -4, 4.6, 7.6);
   dome(-10, -4, 3.1, 7.6);
@@ -575,7 +588,7 @@ function jamek(b: Block, ch: Chunk, k: Build) {
     for (let i = 0; i < 6; i++) ch.solid.box(mx + Math.sin((i / 6) * TAU) * 1.2, 18.5, mz + Math.cos((i / 6) * TAU) * 1.2, 0.25, 2, 0.25, W);
     ch.solid.cyl(mx, 20.5, mz, 1.7, 1.7, 0.4, W, 8);
     ch.solid.lathe(mx, 20.9, mz, [[1.4, 0], [1.5, 0.6], [1, 1.5], [0.3, 2.1], [0.02, 3]], W, { seg: 10, smooth: true, cap: false });
-    k.col.circle(mx, mz, 1.7);
+    k.col.circle(mx, mz, 1.7, 23);
   }
   for (let i = 0; i < 7; i++) palm(ch, k, -262 + i * 11, 74, 1);
   for (const px of [-262, -200]) for (const pz of [18, 30]) palm(ch, k, px, pz, 1.1);
@@ -595,7 +608,7 @@ function gate(ch: Chunk, k: Ctx, x: number, z: number, rot: number, span: number
   ch.sign(sign, x + Math.sin(rot) * 0.5, 7.5, z + Math.cos(rot) * 0.5, span * 0.8, 1.7, rot);
   ch.sign(sign, x - Math.sin(rot) * 0.5, 7.5, z - Math.cos(rot) * 0.5, span * 0.8, 1.7, rot + Math.PI);
   const c = Math.cos(rot), s = Math.sin(rot);
-  for (const q of [-1, 1]) k.col.box(x + (q * span * c) / 2, z - (q * span * s) / 2, 1.2, 1.2);
+  for (const q of [-1, 1]) k.col.box(x + (q * span * c) / 2, z - (q * span * s) / 2, 1.2, 1.2, 8);
 }
 
 function petaling(b: Block, ch: Chunk, k: Build) {
@@ -669,7 +682,7 @@ function pasarseni(b: Block, ch: Chunk, k: Build) {
   ch.solid.box(x, KERB, z, 72, 10, 36, B, { shade: 0.88, top: 0xcbd3d8 });
   ch.solid.box(x, 10.1, z, 73, 0.7, 37, W);
   ch.glass.box(x, 10.8, z, 60, 2.6, 14, 0xcfe4ec, { uv: [8, 3] });
-  k.col.box(x, z, 72, 36);
+  k.col.box(x, z, 72, 36, 13);
   for (const s of [-1, 1]) {
     const zf = z + s * 18.05;
     for (let i = 0; i < 14; i++) {
@@ -692,12 +705,21 @@ function pasarseni(b: Block, ch: Chunk, k: Build) {
     for (const s of [0, 1]) ch.solid.tube([x + 39 + s * 8, 0.1, zz], [x + 39 + s * 8, 6, zz], 0.1, 0x7a4b2a);
     if (i < 6) ch.solid.quad2([x + 38.4, 6, zz + 9.6], [x + 47.6, 6, zz + 9.6], [x + 47.6, 7, zz], [x + 38.4, 7, zz], i % 2 ? 0xe9a03b : 0xd9552c);
   }
-  const wau = (cx: number, cy: number, cz: number) => {
-    ch.solid.lathe(cx, cy, cz, [[0.01, -0.2], [3.2, 0], [0.01, 0.2]], 0xe2383f, { seg: 12 });
-    for (let i = 0; i < 6; i++) ch.solid.ball(cx + Math.sin(i) * 2, cy + 0.15, cz + Math.cos(i) * 2, 0.45, 0.2, i % 2 ? 0xffc61a : 0x2a9d8f, 6, 4);
-  };
-  wau(x + 43, 7.6, z - 34);
-  wau(x + 43, 7.6, z + 34);
+  // Giant moon kites over both entrances, and craft stalls between the posts
+  k.root.add(waus([
+    { x: x + 43, y: 8.2, z: z - 34.4, rot: Math.PI, lean: 0.12, h: 8.4 }, { x: x + 43, y: 8.2, z: z + 34.4, rot: 0, lean: 0.12, h: 8.4 },
+    { x: x + 39.6, y: 2.45, z: 176.2, rot: Math.PI / 2, h: 1.3 }, { x: x + 39.6, y: 2.45, z: 177.6, rot: Math.PI / 2, h: 1.1 }, { x: x + 46.6, y: 2.45, z: 182.6, rot: -Math.PI / 2, h: 1.3 }, { x: x + 46.6, y: 2.45, z: 181.2, rot: -Math.PI / 2, h: 1.1 },
+  ]));
+  ch.sign('KASTURI WALK', x + 43, 4.7, z - 31.2, 5.4, 1.15, Math.PI, true);
+  ch.sign('KASTURI WALK', x + 43, 4.7, z + 31.2, 5.4, 1.15, 0, true);
+  for (const s of [-1, 1]) ch.solid.box(x + 43, 5.3, z + s * 31.25, 8.2, 0.16, 0.16, 0x7a4b2a);
+  craftStall(ch, k, -314.2, 188, -Math.PI / 2, 'KRAF TANGAN', 0x7048e8, ['labu', 'gasing', 'kompang', 'gasing', 'raga']);
+  craftStall(ch, k, -319.6, 170, Math.PI / 2, 'KEDAI WAU', 0xc2185b, ['gasing', 'raga', 'gasing']);
+  craftStall(ch, k, -319.6, 184, Math.PI / 2, 'LABU SAYONG', 0x2f3b45, ['labu', 'labu', 'labu']);
+  craftStall(ch, k, -319.6, 196, Math.PI / 2, 'KRAF TANGAN', 0xe9a03b, ['congkak', 'raga', 'labu']);
+  craftStall(ch, k, -314.2, 176, -Math.PI / 2, 'KEDAI KAIN', 0x2a9d8f, ['kompang', 'congkak', 'gasing']);
+  craftStall(ch, k, -314.2, 200, -Math.PI / 2, 'KEDAI WAU', 0xe2383f, ['raga', 'gasing', 'kompang']);
+  studio(ch, k, -384, 208);
   stall(ch, k, -340, 216.6, 0, 'CENDOL', 0x2a9d8f);
   table(ch, k, -334, 216, 0x2a9d8f);
   table(ch, k, -346, 216, 0xffc61a);
@@ -741,8 +763,39 @@ function kampung(b: Block, ch: Chunk, k: Build) {
   for (let i = 0; i < 26; i++) {
     const x = b.cx + k.rng.range(-46, 46), z = b.cz + k.rng.range(-46, 46);
     if (Math.abs(x - b.cx) < 5 || Math.abs(z - b.cz) < 5 || k.col.inside(x, 1, z, 2.6) || Math.hypot(x + 132, z + 260) < 13) continue;
-    k.rng.chance(0.7) ? palm(ch, k, x, z, 1.1) : tree(ch, k, x, z);
+    // Trees that would stand on the court move to its edge
+    const X = x < -145.5 && z > -276.5 && z < -253 ? -166.6 : x;
+    k.rng.chance(0.7) ? palm(ch, k, X, z, 1.1) : tree(ch, k, X, z);
   }
+  court(ch, k, -155, -269);
+}
+
+/** Sepak takraw court with its net, and a worn circle beside it for sepak raga. */
+function court(ch: Chunk, k: Build, x: number, z: number) {
+  const L = 6.7, W = 3.05, w = 0.05, line = 0xfbfaf5;
+  ch.mark.flat(x - L - 1.2, z - W - 0.9, x + L + 1.2, z + W + 0.9, 0.17, 0x2f7d5b);
+  ch.mark.flat(x - L, z - W, x + L, z + W, 0.176, 0xc4553b);
+  for (const s of [-1, 1]) {
+    ch.mark.flat(x - L, z + s * W - w, x + L, z + s * W + w, 0.182, line);
+    ch.mark.flat(x + s * L - w, z - W, x + s * L + w, z + W, 0.182, line);
+    ch.mark.disc(x + s * 4.25, 0.182, z, 0.32, 28, line);
+    ch.mark.disc(x + s * 4.25, 0.186, z, 0.24, 28, 0xc4553b);
+    ch.solid.cyl(x, 0.12, z + s * (W + 0.3), 0.05, 0.045, 1.62, 0xc4ccd4, 12);
+    ch.solid.cyl(x, 0.12, z + s * (W + 0.3), 0.2, 0.2, 0.08, 0x2b2f33, 16);
+    k.col.circle(x, z + s * (W + 0.3), 0.16);
+  }
+  ch.mark.flat(x - w, z - W, x + w, z + W, 0.182, line);
+  // Net: bands top and bottom, cords between
+  ch.solid.box(x, 1.58, z, 0.035, 0.08, W * 2 + 0.6, 0xffffff);
+  ch.solid.box(x, 0.9, z, 0.03, 0.04, W * 2 + 0.6, 0xffffff);
+  for (let i = 0; i <= 44; i++) ch.fine.box(x, 0.92, z - W - 0.25 + i * 0.15, 0.012, 0.68, 0.012, 0xe9edf0);
+  for (let i = 1; i < 5; i++) ch.fine.box(x, 0.9 + i * 0.14, z, 0.012, 0.012, W * 2 + 0.6, 0xe9edf0);
+  ch.mark.disc(x, 0.17, z + 9, 4.5, 48, 0xc9ab7c);
+  ch.mark.disc(x, 0.176, z + 9, 3.72, 48, line);
+  ch.mark.disc(x, 0.182, z + 9, 3.64, 48, 0xd8bd8e);
+  ch.sign('GELANGGANG RAGA', x - 8.6, 2.5, z + 4.6, 4.6, 1.05, Math.PI / 2, true);
+  for (const s of [-1, 1]) ch.solid.cyl(x - 8.6, 0.12, z + 4.6 + s * 2.1, 0.06, 0.06, 2.9, 0x59636b, 10);
+  bench(ch, k, x + 9.4, z - 1, 'z');
 }
 
 /* ---------------------------------------------------------------- Parks and stadium */
@@ -766,6 +819,20 @@ function tasik(b: Block, ch: Chunk, k: Build) {
   }
   bench(ch, k, x, z + 25.5, 'x');
   bench(ch, k, x + 12, z - 25.5, 'x');
+  // Ticket hut and jetty with the swan boats
+  stall(ch, k, -371.4, 282.6, Math.PI, 'PERAHU ANGSA', 0x3a9bdc, false);
+  for (let i = 0; i < 14; i++) ch.solid.box(-366, 0.3, 281.9 + i * 0.42, 1.7, 0.07, 0.38, i % 3 ? 0xa87a4c : 0x9a6c40);
+  for (const s of [-1, 1]) {
+    ch.solid.box(-366 + s * 0.7, 0.18, 284.6, 0.12, 0.12, 5.8, 0x6e4a2a);
+    for (const zz of [284.2, 287.4]) {
+      ch.solid.cyl(-366 + s * 0.88, -0.2, zz, 0.09, 0.09, 1.25, 0x6e4a2a, 12);
+      ch.solid.cyl(-366 + s * 0.88, 1.02, zz, 0.1, 0.1, 0.06, 0xf5efe0, 12);
+    }
+  }
+  const moored = new THREE.Group();
+  moored.name = 'moored';
+  moored.userData.at = [[-368.5, 286.4, 0.15], [-363.4, 286.6, -0.2], [-371.5, 288.3, 0.5]];
+  k.root.add(moored);
 }
 
 function stadium(b: Block, ch: Chunk, k: Build) {

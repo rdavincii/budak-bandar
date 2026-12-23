@@ -1,4 +1,6 @@
-export interface Top { id: string; name: string; price: number; main: number; alt: number; style: 'plain' | 'stripes' | 'batik' | 'hoodie' | 'melayu' | 'vest' }
+import type { Painting } from './acts/batik';
+
+export interface Top { id: string; name: string; price: number; main: number; alt: number; style: 'plain' | 'stripes' | 'batik' | 'hoodie' | 'melayu' | 'vest'; made?: boolean }
 export interface Head { id: string; name: string; price: number; col: number; style: 'none' | 'snapback' | 'songkok' | 'bucket' | 'helmet' | 'headphones' }
 export interface Low { id: string; name: string; price: number; col: number; style: 'long' | 'short' | 'sarong' }
 export interface Paint { id: string; name: string; price: number; col: number; alt: number }
@@ -11,7 +13,10 @@ export const TOPS: Top[] = [
   { id: 'melayu', name: 'Baju Melayu Teluk Belanga', price: 90, main: 0x0b7a4b, alt: 0xe9c46a, style: 'melayu' },
   { id: 'rider', name: 'Vest Rider', price: 35, main: 0xe2383f, alt: 0xe8ecef, style: 'vest' },
   { id: 'sekolah', name: 'Baju Sekolah', price: 20, main: 0xf7f9fb, alt: 0x1f4e9c, style: 'plain' },
+  { id: 'lukis', name: 'Batik Lukisan Saya', price: 0, main: 0x7048e8, alt: 0xf7f0df, style: 'batik', made: true },
 ];
+/** The cloth the player painted at Pasar Seni, worn as the last top on the rack. */
+export const mine: { cloth: Painting | null } = { cloth: null };
 export const HEADS: Head[] = [
   { id: 'none', name: 'Tiada', price: 0, col: 0, style: 'none' },
   { id: 'snapback', name: 'Snapback Merah', price: 15, col: 0xe2383f, style: 'snapback' },

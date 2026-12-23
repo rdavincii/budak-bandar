@@ -4,7 +4,7 @@ import { arrow, baseMap, MS, mx, mz, pin } from './citymap';
 import { icon } from './icons';
 import type { Track } from '../world/track';
 
-export type Pad = 'walk' | 'skate' | 'bike' | 'kart' | 'photo' | 'ride' | 'none';
+export type Pad = 'walk' | 'skate' | 'bike' | 'scoot' | 'kart' | 'photo' | 'ride' | 'act' | 'none';
 const $ = <T extends HTMLElement = HTMLElement>(s: string, r: ParentNode = document) => r.querySelector<T>(s)!;
 
 export const HUD_HTML = `
@@ -28,14 +28,16 @@ export const HUD_HTML = `
   <div id="way" hidden>${icon('flag')}<span></span></div>
   <div id="combo" aria-live="off"><b></b><span></span></div>
   <div id="toasts" role="status"></div>
+  <div id="layer"></div>
   <div id="count"></div>
   <div id="say" role="status" hidden><img alt="" /><div><b></b><p></p></div></div>
-  <button id="use" hidden>${icon('chat')}<span></span><kbd>E</kbd></button>
+  <button id="use" hidden><span></span><kbd>E</kbd><i>${icon('chat')}</i></button>
   <div id="pad">
     <button class="rb pb a" data-a="jump"><span>${icon('jump')}</span></button>
     <button class="rb pb b" data-a="trick"><span>${icon('trick')}</span></button>
     <button class="rb pb c" data-a="mode"><span>${icon('skate')}</span></button>
     <button class="rb pb d" data-a="camera"><span>${icon('camera')}</span></button>
+    <button class="rb pb e" data-a="rush" hidden><i></i><span>${icon('boost')}</span></button>
   </div>
   <div id="finder" hidden>
     <div class="frame"><i></i><i></i><i></i><i></i><b></b></div>
@@ -47,7 +49,10 @@ export const HUD_HTML = `
     </div>
     <div class="flash"></div>
   </div>
-  <button id="skip" class="btn" hidden>Skip ride</button>
+  <div id="trip" hidden>
+    <button id="skip" class="btn ghost">Skip ride</button>
+    <button id="sights" class="btn" aria-pressed="false">${icon('eye')}<span>Enjoy the view</span></button>
+  </div>
 </div>`;
 
 export class Hud {
@@ -109,7 +114,9 @@ export class Hud {
     if (p === this.pad && busy === this.busy) return;
     this.pad = p;
     this.busy = busy;
+    delete this.last.rushT;
     this.root.dataset.pad = p;
+    this.useEl.classList.remove('held');
     this.root.toggleAttribute('data-busy', busy || p === 'kart');
     const set = (sel: string, ic: string, label: string, on: boolean) => {
       const b = $<HTMLButtonElement>(sel, this.padEl);
@@ -119,8 +126,58 @@ export class Hud {
     };
     set('.a', p === 'kart' ? 'drift' : 'jump', p === 'kart' ? 'Drift' : p === 'skate' ? 'Ollie' : 'Jump', p !== 'photo' && p !== 'ride');
     set('.b', 'trick', 'Trick', p === 'skate');
-    set('.c', p === 'kart' ? 'brake' : p === 'walk' ? 'skate' : 'walk', p === 'kart' ? 'Brake' : p === 'walk' ? 'Skate' : 'Get off', p !== 'photo' && p !== 'ride' && !busy);
-    set('.d', 'camera', 'Photo', !busy && (p === 'walk' || p === 'skate' || p === 'bike'));
+    set('.c', p === 'kart' ? 'brake' : p === 'walk' ? 'skate' : 'walk', p === 'kart' ? 'Brake' : p === 'walk' ? 'Skate' : p === 'scoot' ? 'Park' : 'Get off', p !== 'photo' && p !== 'ride' && !busy);
+    set('.e', 'boost', 'Boost', p === 'skate');
+    set('.d', 'camera', 'Photo', !busy && (p === 'walk' || p === 'skate' || p === 'bike' || p === 'scoot'));
+  }
+
+  /** Skate boost button: `k` fills up while it recovers, `on` while it burns, and `wait` counts the seconds. */
+  rush(k: number, on: boolean, wait: number) {
+    const e = $<HTMLButtonElement>('.e', this.padEl);
+    if (e.hidden) return;
+    const ready = !on && wait <= 0;
+    if (ready && this.last.rush && this.last.rush !== 'ready') {
+      e.classList.remove('back');
+      void e.offsetWidth;
+      e.classList.add('back');
+    }
+    this.last.rush = ready ? 'ready' : on ? 'on' : 'wait';
+    e.classList.toggle('on', on);
+    e.classList.toggle('wait', !ready && !on);
+    e.style.setProperty('--k', k.toFixed(3));
+    this.text($('small', e), 'rushT', ready ? 'Boost' : on ? 'Go!' : `${Math.ceil(wait)}s`);
+  }
+
+  /** Buttons for an activity out in the city: up to two, plus the stick if it steers something. Null hands them back. */
+  setAct(o: { a?: [string, string]; c?: [string, string]; stick?: boolean } | null) {
+    if (!o) return void (this.pad = '');
+    this.pad = 'act';
+    this.busy = true;
+    this.root.dataset.pad = 'act';
+    this.root.toggleAttribute('data-busy', true);
+    this.root.toggleAttribute('data-stick', !!o.stick);
+    for (const [sel, b] of [['.a', o.a], ['.b', undefined], ['.c', o.c], ['.d', undefined], ['.e', undefined]] as const) {
+      const e = $<HTMLButtonElement>(sel, this.padEl);
+      e.hidden = !b;
+      if (!b) continue;
+      e.setAttribute('aria-label', b[1]);
+      $('span', e).innerHTML = icon(b[0]) + `<small>${b[1]}</small>`;
+    }
+    this.use(null);
+    this.way(null);
+  }
+  /** Buttons for a train ride: null hides them, otherwise whether the train is going slowly. */
+  trip(slow: boolean | null) {
+    $('#trip').hidden = slow === null;
+    this.root.toggleAttribute('data-view', !!slow);
+    const b = $<HTMLButtonElement>('#sights');
+    b.setAttribute('aria-pressed', String(!!slow));
+    b.innerHTML = icon(slow ? 'boost' : 'eye') + `<span>${slow ? 'Full speed' : 'Enjoy the view'}</span>`;
+  }
+  /** Something the activity draws over the city, such as note lanes. */
+  act(el: HTMLElement | null) {
+    const l = $('#layer');
+    el ? l.replaceChildren(el) : l.replaceChildren();
   }
 
   stats(rm: number, energy: number, boost: boolean, place: string, clock: string) {
@@ -145,9 +202,15 @@ export class Hud {
     this.text(this.whereB, 'pl', place);
     this.text(this.whereS, 'ck', clock);
   }
-  use(label: string | null) {
+  /** The action button by the right thumb. It is only there while there is something to act on. */
+  use(label: string | null, sign = 'chat') {
     this.useEl.hidden = !label;
-    if (label) this.text($('span', this.useEl), 'use', label);
+    if (!label) return;
+    this.text($('span', this.useEl), 'use', label);
+    if (this.last.sign !== sign) {
+      this.last.sign = sign;
+      $('i', this.useEl).innerHTML = icon(sign);
+    }
   }
   /** Mission card: `live` when the guide beam is on. */
   task(title: string, sub: string, live: boolean) {

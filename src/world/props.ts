@@ -127,8 +127,8 @@ export function table(ch: Chunk, k: Ctx, x: number, z: number, col: number) {
 }
 
 /** Hawker stall, counter facing local +z. */
-export function stall(ch: Chunk, k: Ctx, x: number, z: number, rot: number, sign: string, awning: number) {
-  ch.stamp('stall', x, 0.12, z, rot, awning);
+export function stall(ch: Chunk, k: Ctx, x: number, z: number, rot: number, sign: string, awning: number, food = true) {
+  ch.stamp('stall', x, 0.12, z, rot, awning, 'fine', 1, food ? '' : 'case food greens pot soup');
   ch.at(x, 0.12, z, rot, () => {
     // Striped canvas roof, sagging slightly, with a scalloped front
     const g = ch.solid, n = 10, roof = (t: number): [number, number] => [1.35 - t * 2.1, 2.2 + 0.5 * t - 0.09 * Math.sin(t * Math.PI)];
@@ -330,6 +330,34 @@ export function parkedCar(_ch: Chunk, k: Ctx, x: number, z: number, rot: number)
 /** Hire bikes in a stand. */
 export function bikes(ch: Chunk, x: number, z: number, n: number, gap: number) {
   for (let i = 0; i < n; i++) ch.at(x + (i - (n - 1) / 2) * gap, 0.14, z, 0.12, () => drawBike(ch.fine, [0xe2383f, 0xffc61a, 0x2a9d8f][i % 3]));
+}
+
+/** Painted bay of hire scooters, all facing local +z. */
+export function scooters(ch: Chunk, k: Ctx, x: number, z: number, rot: number) {
+  const c = Math.cos(rot), s = Math.sin(rot), at = (u: number, v: number): [number, number] => [x + u * c + v * s, z - u * s + v * c];
+  ch.at(x, 0.12, z, rot, () => {
+    ch.solid.box(0, 0, 0, 3.5, 0.035, 1.75, 0xf4f1ea);
+    ch.solid.box(0, 0, 0, 3.34, 0.045, 1.59, 0x5a30cc);
+    for (let i = 0; i < 4; i++) {
+      const u = -1.2 + i * 0.8;
+      // A low dock holds each front wheel
+      for (const e of [-0.075, 0.075]) ch.fine.tube([u + e, 0.04, 0.68], [u + e, 0.3, 0.6], 0.018, 0xc9d0d6, 6);
+      ch.fine.tube([u - 0.075, 0.3, 0.6], [u + 0.075, 0.3, 0.6], 0.018, 0xc9d0d6, 6);
+    }
+    ch.solid.box(1.95, 0, -0.62, 0.34, 0.12, 0.34, 0x2a2f37);
+    ch.solid.box(1.95, 0, -0.62, 0.16, 2.72, 0.16, 0x5a30cc);
+    ch.solid.box(1.95, 2.24, -0.6, 1.5, 0.5, 0.1, 0x4a22b8);
+  });
+  for (let i = 0; i < 4; i++) {
+    const [u, v] = at(-1.2 + i * 0.8, 0.02), a = rot + (((i * 3) % 4) - 1.5) * 0.03, y = 0.16, p = (dz: number): [number, number] => [u + Math.sin(a) * dz, v + Math.cos(a) * dz];
+    ch.stamp('skuter/far', u, y, v, a, 0x9a72ff);
+    ch.stamp('depan/far', u, y, v, a, 0x9a72ff);
+    for (const w of [-0.45, 0.485]) ch.stamp('roda/far', p(w)[0], y + 0.112, p(w)[1], a);
+  }
+  const [px, pz] = at(1.95, -0.54);
+  ch.sign('e-SKUTER', px, 2.61, pz, 1.4, 0.4, rot, true);
+  k.col.circle(at(1.95, -0.62)[0], at(1.95, -0.62)[1], 0.16, 2.8);
+  Math.abs(s) > 0.7 ? k.col.box(x, z, 1.2, 3.2, 1.1) : k.col.box(x, z, 3.2, 1.2, 1.1);
 }
 
 /** Lanterns strung between two points. */

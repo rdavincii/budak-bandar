@@ -382,7 +382,8 @@ export async function all() {
   for (const n of ['controls', 'reach', 'skating', 'errands', 'rail', 'jam', 'kart']) out.push(await step(n));
   for (const m of ['walk', 'skate', 'bike']) out.push(await step('carFree', m));
   out.push(await step('photos'), await step('daily'), await step('touch'), await step('fuzz', 4));
-  return out;
+  out.push(await step('boost'), await step('scooter'), await step('sights'));
+  return out.concat(await fresh7());
 }
 /** Trace of the quarter pipe line, to see what the skater does. */
 export function pipe(sec = 14) {
@@ -460,7 +461,7 @@ export function touch() {
   const $ = (s) => document.querySelector(s), mid = (e) => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; };
   const frames = (n) => { for (let i = 0; i < n; i++) tick(); };
   // Finger moves are given in game pixels; an upright phone draws the game sideways.
-  const turned = document.body.classList.contains('turned'), by = ([x, y], dx, dy) => (turned ? [x - dy, y + dx] : [x + dx, y + dy]);
+  const turned = document.body.classList.contains('turned'), flip = document.body.classList.contains('flip'), by = ([x, y], dx, dy) => (flip ? [x + dy, y - dx] : turned ? [x - dy, y + dx] : [x + dx, y + dy]);
   const p = g.player, r = { turned }, st = $('#stick'), s0 = mid(st), [sx, sy] = s0;
   g.menu.hide();
   g.run = g.jam = null;
@@ -496,6 +497,30 @@ export function touch() {
   ev($('.pb.c'), 'pointerup', 2, 0, 0);
   frames(3);
   r.skateButton = p.mode;
+  // Boost, trick and the action button have to be free and reachable on the board too.
+  const spot = layout.SPOTS.find((q) => q.kind === 'perahu'), clear = (list) => list.filter((s) => { const e = $(s); if (!e || e.hidden || !e.offsetWidth) return true; const [x, y] = mid(e); return !e.contains(document.elementFromPoint(x, y)); });
+  p.place(spot.x, spot.z, 0);
+  frames(20);
+  r.coveredOnBoard = clear(['.pb.a', '.pb.b', '.pb.c', '.pb.d', '.pb.e', '#use']);
+  ev($('.pb.e'), 'pointerdown', 2, ...mid($('.pb.e')));
+  ev($('.pb.e'), 'pointerup', 2, 0, 0);
+  frames(3);
+  r.boostButton = p.rush > 0;
+  p.setMode('walk');
+  p.place(spot.x, spot.z, 0);
+  frames(20);
+  r.coveredAtSpot = clear(['.pb.a', '.pb.c', '.pb.d', '#use']);
+  // Right thumb: close to the right edge and in the lower part of the picture.
+  const u = $('#use'), pic = $('#ui');
+  r.reach = [pic.offsetWidth - u.offsetLeft - u.offsetWidth, pic.offsetHeight - u.offsetTop - u.offsetHeight];
+  ev(u, 'pointerdown', 2, ...mid(u));
+  ev(u, 'pointerup', 2, 0, 0);
+  frames(2);
+  r.actionButton = g.menu.open;
+  g.menu.hide();
+  p.place(-364, 30, 0);
+  frames(60);
+  r.gone = u.hidden;
   const small = [...document.querySelectorAll('#hud button')].filter((b) => !b.closest('[hidden]') && b.offsetWidth).map((b) => [b.id || b.className, Math.round(b.getBoundingClientRect().width), Math.round(b.getBoundingClientRect().height)]).filter((b) => Math.min(b[1], b[2]) < 44);
   r.tooSmall = small;
   p.setMode('walk');
@@ -528,3 +553,401 @@ export function saved() {
   return { ok, rm: s.rm, top: s.wear.top, kb: Math.round(localStorage.getItem('budak-bandar-v1').length / 1024) };
 }
 tests.saved = saved;
+
+/* ------------------------------------------------ The Pasar Seni update */
+/** Starts an activity and plays it with `drive` until its results come up. */
+async function perform(kind, opt, drive, max = 240) {
+  hook();
+  g.menu.hide();
+  const old = g.save.medals, best = g.save.best, geo = g.renderer.info.memory.geometries;
+  g.save.medals = {};
+  g.save.best = {};
+  g.startAct(kind, opt);
+  await sleep(420);
+  if (!g.act) throw new Error(kind + ' did not start');
+  const a = g.act.run, sec = run(max, (t, i) => (g.menu.open ? false : void drive(a, t, i)));
+  stop();
+  g.input.release('jump');
+  if (!g.menu.open) throw new Error(kind + ' never finished');
+  const r = { sec: +sec.toFixed(1), medals: { ...g.save.medals }, best: Object.fromEntries(Object.entries(g.save.best).map(([k, v]) => [k, +(+v).toFixed(1)])), text: g.menu.el.querySelector('.result').innerText.replace(/\s+/g, ' ') };
+  g.save.medals = old;
+  g.save.best = best;
+  click('[data-do=done]');
+  await sleep(420);
+  run(0.2);
+  const p = g.player.pos;
+  if (g.state !== 'play' || g.act) throw new Error('Still in ' + g.state);
+  if (g.world.col.inside(p.x, p.y + 0.4, p.z, 0.3)) r.STUCK = p.toArray();
+  if (g.player.human.chest.children.length) r.LEFTOVER = 'chest';
+  r.at = p.toArray().map((n) => +n.toFixed(1)).join();
+  g.renderer.render(g.scene, g.camera);
+  r.geometries = g.renderer.info.memory.geometries - geo;
+  return r;
+}
+const jitter = (s) => (Math.random() + Math.random() + Math.random() - 1.5) * 2 * s;
+export async function busk(opt = 'santai', sloppy = 0.05, miss = 0) {
+  let plan = null, n = 0;
+  return perform('busk', opt, (a) => {
+    plan ??= a.hits.map((h) => ({ at: h.t + jitter(sloppy), lane: h.lane, skip: Math.random() < miss })).sort((x, y) => x.at - y.at);
+    while (n < plan.length && a.T >= plan[n].at) {
+      if (!plan[n].skip) a.press(plan[n].lane, a.T);
+      n++;
+    }
+  });
+}
+export async function raga(sloppy = 0.09, slow = 0.35) {
+  let last = 9, err = 0, see = 0;
+  return perform('raga', '', (a, t) => {
+    if (a.left > last) (err = jitter(sloppy)), (see = t + slow);
+    last = a.left;
+    stop();
+    if (a.to !== 0 || t < see) return;
+    // The camera looks east here: up is +x, right is +z
+    const dx = a.spot.x - a.me.x, dz = a.spot.z - a.me.z, d = Math.hypot(dx, dz);
+    if (d > 0.15) (pad.x = dz / Math.max(d, 0.6)), (pad.y = dx / Math.max(d, 0.6));
+    if (a.left < err + 0.01 && a.left > -0.2) press('jump'), (err = -9);
+  });
+}
+export async function terjun(open = 66, skill = 1) {
+  return perform('terjun', '', (a) => {
+    stop();
+    if (a.phase === 'deck' && a.hold <= 0) return press('jump');
+    if (a.phase === 'fall' && a.p.y < open) return press('jump');
+    if (a.phase !== 'glide') return;
+    const r = a.rings.find((q) => !q.done), to = r && skill ? r.at : { x: -384, y: 0.2, z: 48 }, d = Math.hypot(to.x - a.p.x, to.z - a.p.z), w = Math.atan2(to.x - a.p.x, to.z - a.p.z);
+    pad.x = Math.max(-1, Math.min(1, -wrap(w - a.heading) * 2.2));
+    // Compare the glide needed with the glide the canopy gives
+    const need = (a.p.y + 1 - to.y) / Math.max(d, 1);
+    pad.y = Math.max(0, Math.min(1, (10 * need - 1.9) / 2));
+    if (a.p.y < 3) pad.y = -1;
+  });
+}
+export async function perahu() {
+  return perform('perahu', '', (a) => {
+    const left = a.bottles.filter((b) => !b.got);
+    if (!left.length) return stop();
+    const b = left.reduce((m, q) => { const c = (v) => { const dx = v.x - a.p.x, dz = v.z - a.p.z; return Math.hypot(dx, dz) + Math.abs(wrap(Math.atan2(dx, dz) - a.heading)) * 2.2; }; return c(q) < c(m) ? q : m; });
+    let dx = b.x - a.p.x, dz = b.z - a.p.z;
+    for (const [jx, jz] of [[-366, 300], [-352, 303]]) { const x = a.p.x - jx, z = a.p.z - jz, d = Math.hypot(x, z); if (d < 3.4) (dx += (z / d) * 4), (dz += (-x / d) * 4); }
+    const d = wrap(Math.atan2(dx, dz) - a.yaw);
+    pad.x = -Math.sin(d);
+    pad.y = Math.cos(d);
+  });
+}
+export async function tarik(lag = 0.22, bold = 0.75) {
+  const past = [];
+  return perform('tarik', '', (a) => {
+    past.push(a.aim);
+    pad.x = past[Math.max(0, past.length - 1 - Math.round(lag / DT))];
+    a.height < bold && a.catching ? g.input.press('jump') : g.input.release('jump');
+  });
+}
+export async function batik(wrong = 0) {
+  hook();
+  const s = layout.SPOTS.find((q) => q.id === 'batik'), out = {};
+  g.player.setMode('walk');
+  g.player.place(s.x, s.z, 0);
+  run(0.2);
+  press('use');
+  run(0.1);
+  click('[data-do=order]');
+  let b = g.boards.live;
+  const parts = b.cloth.parts, m = b.order;
+  out.pattern = m.m;
+  parts.forEach((i, n) => {
+    const [x, y] = b.cloth.motif.seed[i];
+    b.set(n < wrong ? 0 : m.c[i]);
+    b.paint(x, y);
+  });
+  if (g.menu.el.querySelector('#cloth')) b.done();
+  await sleep(850);
+  out.order = g.menu.el.querySelector('.result')?.innerText.replace(/\s+/g, ' ');
+  click('[data-do=done]');
+  run(0.1);
+  press('use');
+  run(0.1);
+  click('[data-do=free]');
+  click('[data-id=penyu]');
+  b = g.boards.live;
+  b.cloth.parts.forEach((i, n) => (b.set((n % 7) + 1), b.paint(b.cloth.motif.seed[i][0], b.cloth.motif.seed[i][1])));
+  const painted = b.cloth.dyes.filter(Boolean).length;
+  click('[data-do=done]');
+  out.free = `${painted} areas, ${g.menu.el.dataset.title}`;
+  click('[data-do=wear]');
+  out.wearing = g.save.wear.top;
+  out.saved = JSON.stringify(g.save.batik).length + ' bytes';
+  if (g.save.wear.top !== 'lukis' || !g.save.owned.includes('top:lukis')) throw new Error('Shirt missing');
+  return out;
+}
+export async function tawar(rounds = 6) {
+  hook();
+  const M = await import('/src/play/acts/tawar.ts'), { Rng } = await import('/src/core/util.ts'), rate = (plan, n = 400) => {
+    let sum = 0;
+    const medals = [0, 0, 0, 0];
+    for (let i = 0; i < n; i++) {
+      const list = M.start(new Rng(i + 1));
+      for (const d of list) {
+        for (let k = 0; k < 9 && d.paid === null && !d.final; k++) plan(M, d, k);
+        if (d.paid === null) M.accept(d);
+      }
+      const q = M.total(list);
+      sum += q;
+      medals[M.TAWAR_MARKS.filter((m) => q >= m).length]++;
+    }
+    return `${Math.round(sum / n)}% (medals ${medals.map((m) => Math.round((100 * m) / n) + '%').join(' / ')})`;
+  };
+  const ways = ['senyum', 'puji', 'cacat', 'jalan'], out = {};
+  out.payFirst = rate((M, d) => M.accept(d));
+  out.random = rate((M, d) => { d.offer = Math.round(d.now * 0.8); M.bargain(d, ways[Math.floor(Math.random() * 4)]); });
+  out.goodEar = rate((M, d, k) => { d.offer = Math.round(d.ask * (0.57 + k * 0.035)); M.bargain(d, Object.entries(d.who.like).sort((a, b) => b[1] - a[1])[k % 2][0]); });
+  // And once through the real board
+  g.boards.tawar();
+  click('[data-do=start]');
+  for (let i = 0; i < 40 && g.menu.el.dataset.title.startsWith('Stall'); i++) {
+    const b = g.menu.el.querySelector('[data-do=next], [data-w=senyum]');
+    if (b) b.click();
+    else click('[data-do=pay]');
+  }
+  out.board = g.menu.el.querySelector('.result')?.innerText.replace(/\s+/g, ' ');
+  click('[data-do=done]');
+  return out;
+}
+/** Walk to each new sign and start it the way a player would. */
+export async function doors() {
+  const out = [];
+  for (const s of layout.SPOTS.filter((q) => ['busk', 'raga', 'terjun', 'perahu', 'tarik', 'batik', 'tawar'].includes(q.kind))) {
+    hook();
+    g.menu.hide();
+    g.player.setMode('skate');
+    g.player.place(s.x, s.z, 0);
+    run(0.2);
+    const label = document.querySelector('#use span').textContent;
+    press('use');
+    run(0.1);
+    const title = g.menu.open && g.menu.el.dataset.title;
+    const b = g.menu.el.querySelector('[data-do=start]');
+    if (b && s.kind !== 'tawar') {
+      b.click();
+      await sleep(420);
+      run(1);
+      const st = g.state;
+      g.showPause();
+      click('[data-do=quit]');
+      await sleep(420);
+      run(0.2);
+      out.push(`${s.id}: ${label} > ${title} > ${st} > left to ${g.state} at ${g.player.pos.x.toFixed()},${g.player.pos.z.toFixed()}`);
+    } else out.push(`${s.id}: ${label} > ${title}`);
+    g.menu.hide();
+  }
+  g.player.setMode('walk');
+  return out;
+}
+Object.assign(tests, { busk, raga, terjun, perahu, tarik, batik, tawar, doors });
+/** Every new activity, once clumsily and once well. */
+export async function fresh7() {
+  hook();
+  const out = [];
+  for (const a of [['doors'], ['batik', 0], ['batik', 5], ['tawar'], ['busk', 'santai', 0.09, 0.15], ['busk', 'santai', 0.035], ['busk', 'joget', 0.045, 0.05], ['busk', 'zapin', 0.05, 0.05], ['raga', 0.2, 0.5], ['raga', 0.07, 0.25], ['terjun', 78, 0], ['terjun', 66, 1], ['perahu'], ['tarik', 0.35, 0.5], ['tarik', 0.18, 0.85]]) out.push(JSON.stringify([a.slice(1), await step(...a)]));
+  return out;
+}
+
+/* ------------------------------------------------ Boost, e-skuter, slow train and landscape lock */
+const label = () => (document.querySelector('#use').hidden ? null : document.querySelector('#use span').textContent);
+const need = (ok, what) => { if (!ok) throw new Error(what); };
+/** Skate boost: faster for a moment, then a wait, and never anywhere but on the board. */
+export function boost() {
+  const p = g.player, r = {}, btn = document.querySelector('.pb.e'), word = () => btn.querySelector('small').textContent;
+  g.save.energy = 100;
+  p.setMode('walk');
+  p.place(-240, 0, Math.PI / 2);
+  g.yaw = Math.PI / 2;
+  run(0.1);
+  need(btn.hidden, 'Boost shows while walking');
+  press('rush');
+  run(0.2);
+  need(p.rush === 0, 'Boost works while walking');
+  p.setMode('skate');
+  p.place(-290, 0, Math.PI / 2);
+  pad.y = 1;
+  run(2.5);
+  need(!btn.hidden && word() === 'Boost', 'Boost not offered on the board');
+  r.cruise = +p.speed.toFixed(1);
+  press('rush');
+  let top = 0, on = 0, wait = 0, again = 0;
+  run(12, (t) => {
+    top = Math.max(top, p.speed);
+    if (p.rush > 0) on += DT;
+    else if (p.rest > 0) wait += DT;
+    if (t > 3 && t < 6) press('rush');
+    if (t > 3 && p.rush > 0) again++;
+    if (p.pos.x > 250) p.pos.x = -290;
+    return p.rest <= 0 && p.rush <= 0 && t > 1 ? false : undefined;
+  });
+  Object.assign(r, { top: +top.toFixed(1), burst: +on.toFixed(1), wait: +wait.toFixed(1), word: word() });
+  need(top > r.cruise * 1.35, 'Boost is not faster');
+  need(!again, 'Boost ignored its wait');
+  // Asked for in the air, it goes off on landing.
+  p.place(-290, 0, Math.PI / 2);
+  run(1);
+  press('jump');
+  run(0.2);
+  press('rush');
+  run(0.05);
+  need(p.rush === 0 && !p.grounded, 'Boost went off in the air');
+  run(0.7);
+  need(p.rush > 0, 'Boost lost when asked for in the air');
+  // With no thumb on the stick it still runs straight on.
+  p.place(-290, 0, Math.PI / 2);
+  stop();
+  run(0.3);
+  press('rush');
+  run(1);
+  r.fromStill = +p.speed.toFixed(1);
+  need(p.speed > 10, 'Boost does nothing from a standstill');
+  p.setMode('walk');
+  return r;
+}
+/** Every e-skuter stand: rent, ride, park, find it again, hand it back. */
+export async function scooter() {
+  const p = g.player, out = [], stands = layout.SPOTS.filter((s) => s.kind === 'scoot');
+  g.run = g.jam = null;
+  for (const s of stands) {
+    p.setMode('walk');
+    g.save.rm = 20;
+    p.place(s.x, s.z, 0);
+    run(0.2);
+    need(label()?.startsWith('Rent an e-skuter'), s.id + ' offers ' + label());
+    press('use');
+    run(0.1);
+    need(p.mode === 'scoot', s.id + ' did not start');
+    const paid = 20 - g.save.rm + (g.save.rm > 20 ? 5 : 0);
+    g.yaw = p.heading;
+    pad.y = 1;
+    let top = 0;
+    run(3, () => void (top = Math.max(top, p.speed)));
+    out.push(`${s.id}: paid ${paid}, reached ${top.toFixed(1)}, moved ${Math.hypot(p.pos.x - s.x, p.pos.z - s.z).toFixed(0)}m`);
+  }
+  // An empty tummy slows legs, not a motor.
+  p.place(-290, 0, Math.PI / 2);
+  g.yaw = Math.PI / 2;
+  g.save.energy = 0;
+  pad.y = 1;
+  run(3);
+  need(p.speed > 13, 'Tired riders are slow: ' + p.speed);
+  need(g.save.energy < 1, 'Riding changed energy'); // standing still at the start rests a little
+  pad.x = 1;
+  run(1.2);
+  stop();
+  run(5);
+  need(p.speed === 0, 'It never stops');
+  const rmNow = g.save.rm;
+  press('mode');
+  run(0.4);
+  need(p.mode === 'walk' && g.parked && g.stand.root.visible, 'Did not park');
+  need(label() === 'Ride your e-skuter', 'Parked scooter offers ' + label());
+  press('use');
+  run(0.3);
+  need(p.mode === 'scoot' && !g.parked && g.save.rm === rmNow, 'Did not get back on');
+  // Starting an activity leaves it standing outside.
+  g.save.energy = 100;
+  g.startJam();
+  await sleep(420);
+  need(p.mode === 'skate' && g.parked, 'Lost the scooter to the jam');
+  g.jam = null;
+  g.hud.count('');
+  p.setMode('walk');
+  p.place(g.parked.x, g.parked.z, 0);
+  run(0.2);
+  press('use');
+  run(0.2);
+  const s = stands[1];
+  p.place(s.x, s.z, 0);
+  run(0.2);
+  need(label() === 'Return the e-skuter', 'Stand offers ' + label());
+  press('use');
+  run(0.2);
+  need(p.mode === 'walk' && !g.parked, 'Not returned');
+  g.save.rm = 1;
+  press('use');
+  run(0.2);
+  need(p.mode === 'walk', 'Rented for free');
+  g.menu.hide();
+  g.save.rm = 200;
+  return out;
+}
+/** The slow train ride: much slower, still arrives, and the camera stays out of the scenery. */
+export async function sights() {
+  const out = [], btn = document.querySelector('#sights'), trip = document.querySelector('#trip');
+  const ride = async (a, b, slow) => {
+    g.save.rm = 50;
+    g.startRide(a, b);
+    await sleep(420);
+    need(!trip.hidden, 'No ride buttons');
+    run(1);
+    if (slow) btn.click();
+    let far = 0, last = null;
+    const t = run(400, (q) => {
+      if (!g.ride) return false;
+      const c = g.camera.position;
+      if (q > 3 && last) far = Math.max(far, c.distanceTo(last));
+      last = c.clone();
+    });
+    const seen = document.querySelectorAll('#toasts .toast').length;
+    await sleep(420);
+    need(g.state === 'play' && trip.hidden && !document.querySelector('#hud').hasAttribute('data-view'), 'Ride left something behind');
+    return { t: +(t + 1).toFixed(0), jump: +far.toFixed(2), seen };
+  };
+  for (const [a, b] of [['klcc', 'bintang'], ['kampung', 'klcc'], ['merdeka', 'jamek']]) {
+    const f = await ride(a, b, false), s = await ride(a, b, true);
+    need(s.t > f.t * 1.8, `${a} to ${b} is not slower: ${s.t} against ${f.t}`);
+    need(s.jump < 0.6, `Camera jumps ${s.jump}m`);
+    out.push(`${a} to ${b}: ${f.t}s, slow ${s.t}s, captions ${s.seen}`);
+  }
+  // Back to full speed half way, and skipping from the slow ride.
+  g.startRide('klcc', 'trx');
+  await sleep(420);
+  btn.click();
+  run(6);
+  const v0 = g.ride.v;
+  btn.click();
+  run(4);
+  out.push(`speeds up again: ${v0.toFixed(0)} to ${g.ride.v.toFixed(0)}`);
+  need(g.ride.v > v0 * 2.5, 'Stuck slow');
+  btn.click();
+  run(1);
+  document.querySelector('#skip').click();
+  await sleep(420);
+  run(0.2);
+  need(g.state === 'play' && trip.hidden, 'Skip failed');
+  return out;
+}
+/** Turns a pretend phone every way round and checks that the picture stays put on the glass. */
+export async function lock() {
+  const S = await import('/src/core/screen.ts'), out = [];
+  need(S.phone, 'Run this with a phone-sized window');
+  const own = [innerWidth, innerHeight], was = ['innerWidth', 'innerHeight'].map((k) => [k, Object.getOwnPropertyDescriptor(window, k)]), put = (o, k, v) => Object.defineProperty(o, k, { configurable: true, get: () => v });
+  const turn = (a) => {
+    const w = a % 180 ? 844 : 390;
+    put(window, 'innerWidth', w);
+    put(window, 'innerHeight', 1234 - w);
+    put(screen.orientation, 'angle', a);
+    g.resize();
+    // Where the pause button and the stick land on the phone itself, whatever the page thinks is up.
+    const glass = (sel) => { const r = document.querySelector(sel).getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2; return (a === 90 ? [390 - y, x] : a === 270 ? [y, 844 - x] : a === 180 ? [390 - x, 844 - y] : [x, y]).map(Math.round).join(); };
+    const e = document.querySelector('#pause').getBoundingClientRect(), q = S.point({ clientX: e.x + e.width / 2, clientY: e.y + e.height / 2 });
+    need(q.x > S.view.w - 90 && q.y < 90, `Touches land wrong at ${a}: ${q.x}, ${q.y}`);
+    need(S.view.w === 844 && S.view.h === 390, `Not landscape at ${a}`);
+    return glass('#pause') + ' ' + glass('#mini');
+  };
+  for (const seq of [[90, 0, 90, 180, 90], [270, 0, 270, 180, 270]]) {
+    const at = seq.map(turn);
+    out.push(`${seq.join(' ')}: ${at.join(' | ')}`);
+    need(new Set(at).size === 1, 'The picture moved: ' + at.join(' | '));
+  }
+  for (const [k, d] of was) Object.defineProperty(window, k, d);
+  delete screen.orientation.angle;
+  g.resize();
+  need(innerWidth === own[0] && innerHeight === own[1], 'Window not restored');
+  return out;
+}
+Object.assign(tests, { boost, scooter, sights, lock });

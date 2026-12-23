@@ -199,7 +199,7 @@ export function railway(ch: Chunk, k: Ctx) {
         if (Math.hypot(x - ROUTE_START[0], z - ROUTE_START[1]) < 8) continue;
         ch.solid.box(x, 0, z, 1.1, RAIL_Y - 1.6, 1.1, 0xc9c8c1, { shade: 0.8 });
         ch.solid.box(x, RAIL_Y - 1.7, z, 1.9, 0.7, 1.9, 0xc9c8c1);
-        k.col.box(x, z, 1.2, 1.2);
+        k.col.box(x, z, 1.2, 1.2, RAIL_Y);
       }
   }
   for (const s of STATIONS) {
@@ -222,6 +222,6 @@ export function railway(ch: Chunk, k: Ctx) {
       ch.lightPool(out * 8.6, 0, 4, 0xcfe4ff);
     });
     k.col.box(vert ? s.x + out * 10.6 : s.x, vert ? s.z : s.z - out * 10.6, vert ? 1.4 : 5, vert ? 5 : 1.4, 3.4);
-    for (const q of [-1, 1]) for (const w of [-12, 12]) k.col.box(s.x + (vert ? q * 6.1 : w), s.z + (vert ? w : q * 6.1), 0.7, 0.7);
+    for (const q of [-1, 1]) for (const w of [-12, 12]) k.col.box(s.x + (vert ? q * 6.1 : w), s.z + (vert ? w : q * 6.1), 0.7, 0.7, RAIL_Y);
   }
 }

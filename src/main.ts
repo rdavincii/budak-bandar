@@ -15,7 +15,7 @@ const loadEl = document.getElementById('load')!;
 const bar = loadEl.querySelector<HTMLElement>('i')!;
 
 async function boot() {
-  const models = Promise.all(['people', 'solids'].map((n) => loadModels(`${import.meta.env.BASE_URL}models/${n}.bin`)));
+  const models = Promise.all(__MODELS__.map((n) => loadModels(import.meta.env.BASE_URL + n)));
   // Signs are painted onto canvases, so their font has to be ready first.
   await Promise.race([
     Promise.all([document.fonts.load('800 38px "Overpass Variable"'), document.fonts.load('400 40px Bungee'), document.fonts.load('700 16px "Baloo 2 Variable"')]),

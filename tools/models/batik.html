@@ -1,0 +1,11 @@
+<!doctype html><meta charset=utf8><title>Batik</title><style>body{margin:8px;background:#444;color:#fff;font:13px sans-serif;display:grid;grid-template-columns:1fr 1fr;gap:8px}canvas{width:100%}</style>
+<script type=module>
+import { MOTIFS, Cloth, CW } from '/src/play/acts/batik.ts';
+window.R = MOTIFS.map((m) => {
+  const t = performance.now(), c = new Cloth(m, m.seed.map((s) => s[2])), ms = performance.now() - t, d = document.createElement('div');
+  const o = document.createElement('canvas'); o.width = 480; o.height = 300; const g = o.getContext('2d'); g.drawImage(c.canvas, 0, 0); g.fillStyle = '#000'; g.font = '11px sans-serif';
+  if (location.hash) m.seed.forEach(([x, y], i) => g.fillText(i, x - 4, y + 4));
+  d.append(o, `${m.name}: ${c.parts.length} of ${m.seed.length} areas, ground ${(c.size[0] / 1440).toFixed(0)}%, ${ms.toFixed(0)} ms`); document.body.append(d);
+  return [m.id, c.size];
+});
+</script>

@@ -2,7 +2,7 @@ import type { SaveData } from '../core/save';
 import { Rng } from '../core/util';
 
 /** Three small jobs a day and a login bonus that grows over a week. */
-export type JobId = 'move' | 'eat' | 'chat' | 'photo' | 'trick' | 'race' | 'lap' | 'jam' | 'rail' | 'air';
+export type JobId = 'move' | 'eat' | 'chat' | 'photo' | 'trick' | 'race' | 'lap' | 'jam' | 'rail' | 'air' | 'batik' | 'busk' | 'tawar' | 'raga' | 'tarik' | 'perahu' | 'terjun';
 export interface Job { id: JobId; title: string; n: number; rm: number; unit?: string }
 const POOL: Job[] = [
   { id: 'move', title: 'Walk, skate or cycle 1.5 km', n: 1500, rm: 8, unit: ' m' },
@@ -15,6 +15,13 @@ const POOL: Job[] = [
   { id: 'jam', title: 'Skate one full jam', n: 1, rm: 8 },
   { id: 'rail', title: 'Ride the rail twice', n: 2, rm: 6 },
   { id: 'air', title: 'Land ten flip tricks', n: 10, rm: 7 },
+  { id: 'batik', title: 'Finish a batik cloth', n: 1, rm: 8 },
+  { id: 'busk', title: 'Busk two songs', n: 2, rm: 8 },
+  { id: 'tawar', title: 'Haggle for three gifts', n: 3, rm: 7 },
+  { id: 'raga', title: 'Keep the raga up 20 times', n: 20, rm: 8 },
+  { id: 'tarik', title: 'Pull five glasses of teh tarik', n: 5, rm: 7 },
+  { id: 'perahu', title: 'Fish out 14 bottles', n: 14, rm: 8 },
+  { id: 'terjun', title: 'Jump off Menara KL', n: 1, rm: 10 },
 ];
 export const BONUS = [5, 5, 8, 8, 10, 10, 25];
 export interface Day { key: string; jobs: JobId[]; n: Partial<Record<JobId, number>>; paid: JobId[]; streak: number }

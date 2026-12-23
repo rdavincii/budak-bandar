@@ -14,7 +14,7 @@ const TOP = [0xe2383f, 0x1c6dd0, 0xffc61a, 0x2a9d8f, 0xf4f1ea, 0x3a3f47, 0xff7f1
 const LOW = [0x2b3a55, 0x3a3f47, 0x6b705c, 0x8d99ae, 0x1f2a36, 0xb08968];
 const TUD = [0xf7cad0, 0xcdb4db, 0xa2d2ff, 0xf4f1ea, 0x3a3f47, 0xb5838d, 0x84a59d, 0xffb4a2];
 
-type Role = 'walk' | 'jog' | 'cycle' | 'stand';
+type Role = 'walk' | 'jog' | 'cycle' | 'stand' | 'watch';
 interface Npc {
   role: Role;
   x: number;
@@ -33,6 +33,10 @@ interface Npc {
   paint: THREE.Color;
   /** Seconds left looking at the player after being greeted or bumped. */
   react: number;
+  /** Where an onlooker is heading, and which way to face there. */
+  tx: number;
+  tz: number;
+  ta: number;
 }
 type Kind = 'abang' | 'uncle' | 'makcik' | 'kakak' | 'pelari' | 'atlet';
 const KINDS: Kind[] = ['abang', 'uncle', 'makcik', 'kakak', 'pelari', 'atlet'];
@@ -138,7 +142,7 @@ export class Crowd {
       scene.add(im);
     }
     for (let i = 0; i < n; i++) {
-      const N: Npc = { role: 'walk', x: 0, z: 0, y: KERB, a: 0, v: this.rng.range(1, 1.7), ph: this.rng.range(0, TAU), block: 0, s: 0, dir: this.rng.chance(0.5) ? 1 : -1, lane: 0, scale: this.rng.range(0.93, 1.06), kind: 'abang', react: 0, paint: new THREE.Color(this.rng.pick(TOP)) };
+      const N: Npc = { role: 'walk', x: 0, z: 0, y: KERB, a: 0, v: this.rng.range(1, 1.7), ph: this.rng.range(0, TAU), block: 0, s: 0, dir: this.rng.chance(0.5) ? 1 : -1, lane: 0, scale: this.rng.range(0.93, 1.06), kind: 'abang', react: 0, tx: 0, tz: 0, ta: 0, paint: new THREE.Color(this.rng.pick(TOP)) };
       this.bike.setColorAt(i, N.paint);
       this.list.push(N);
       if (i < vendors.length) {
@@ -209,11 +213,34 @@ export class Crowd {
     n.a += Math.atan2(Math.sin(a - n.a), Math.cos(a - n.a)) * 0.2;
   }
 
+  /** 0 to 1: how much the onlookers are clapping along. */
+  glee = 0;
+  /** People stop and gather round. Call again with a longer list as the crowd grows; each arrives on foot from a few metres back. */
+  gather(spots: { x: number; z: number; a: number; from?: [number, number] }[]) {
+    const have = this.list.filter((n) => n.role === 'watch').length;
+    for (const s of spots.slice(have)) {
+      const n = this.list.find((q) => q.role === 'walk' || q.role === 'jog' || q.role === 'cycle');
+      if (!n) return;
+      const [fx, fz] = s.from ?? [s.x - Math.sin(s.a) * 7, s.z - Math.cos(s.a) * 7];
+      this.style(n, this.list.indexOf(n), this.rng.pick(STROLL));
+      Object.assign(n, { role: 'watch', x: fx, z: fz, y: KERB, tx: s.x, tz: s.z, ta: s.a, a: Math.atan2(s.x - fx, s.z - fz), v: this.rng.range(1.7, 2.5), react: 0 });
+    }
+  }
+  /** Skip the walk: everyone is in place already. */
+  settle() {
+    for (const n of this.list) if (n.role === 'watch') (n.x = n.tx), (n.z = n.tz), (n.a = n.ta);
+  }
+  /** The show is over. */
+  dismiss() {
+    this.glee = 0;
+    for (const n of this.list) if (n.role === 'watch') this.spawn(n, n.x, n.z, 40, 110);
+  }
+
   private passed = 0;
   update(dt: number, t: number, player: { x: number; y: number; z: number; speed: number }, carFree: boolean) {
     if (carFree !== this.carFree) {
       this.carFree = carFree;
-      for (const n of this.list) if (n.role !== 'stand') this.spawn(n, player.x, player.z, carFree ? 4 : 30, carFree ? 150 : 110);
+      for (const n of this.list) if (n.role !== 'stand' && n.role !== 'watch') this.spawn(n, player.x, player.z, carFree ? 4 : 30, carFree ? 150 : 110);
     }
     // Runners the player has left behind rejoin further up the road, a few at a time.
     if (carFree && (this.passed -= dt) <= 0) {
@@ -226,7 +253,18 @@ export class Crowd {
     this.bike.count = 0;
     this.list.forEach((n, i) => {
       const far = Math.hypot(n.x - player.x, n.z - player.z);
-      if (n.role !== 'stand') {
+      let going = false;
+      if (n.role === 'watch') {
+        const dx = n.tx - n.x, dz = n.tz - n.z, d = Math.hypot(dx, dz), a = d > 0.08 ? Math.atan2(dx, dz) : n.ta;
+        going = d > 0.08;
+        if (going) {
+          const m = Math.min(d, n.v * dt);
+          n.x += (dx / d) * m;
+          n.z += (dz / d) * m;
+          n.ph += dt * n.v * 2.35;
+        }
+        n.a += Math.atan2(Math.sin(a - n.a), Math.cos(a - n.a)) * Math.min(1, dt * 7);
+      } else if (n.role !== 'stand') {
         if (far > (n.role === 'walk' ? 125 : 210)) this.spawn(n, player.x, player.z, 55, 115);
         n.react = Math.max(0, n.react - dt);
         const wait = n.role === 'walk' && far < 1.5;
@@ -244,7 +282,8 @@ export class Crowd {
         return;
       }
       const o = this.o, cyc = n.role === 'cycle', idle = n.role === 'stand' || n.react > 0 || (n.role === 'walk' && far < 1.5);
-      const { g } = cyc ? poseRig('bike', t, n.ph, n.v) : poseRig('move', t + i * 1.7, n.ph, idle ? 0 : n.v);
+      const clap = n.role === 'watch' && !going && this.glee > 0.12 + ((i * 7) % 10) * 0.08;
+      const { g } = cyc ? poseRig('bike', t, n.ph, n.v) : clap ? poseRig('clap', t + i * 0.13, 0) : poseRig('move', t + i * 1.7, n.ph, idle || (n.role === 'watch' && !going) ? 0 : n.v);
       if (n.react > 0) Object.assign(g, { aRx: -0.2, aRz: -2.75 + Math.sin(t * 12) * 0.28, fR: -0.35 });
       else if (n.role === 'stand') Object.assign(g, { aLx: -0.75, fL: -0.85, aRx: -0.8 + Math.sin(t * 2.2 + i) * 0.22, fR: -0.8 });
       o.position.set(n.x, n.y, n.z);
@@ -271,12 +310,12 @@ export class Crowd {
     this.bike.instanceMatrix.needsUpdate = this.blob.instanceMatrix.needsUpdate = true;
   }
 
-  /** Nearest pedestrian the player could greet. */
-  near(x: number, z: number, r: number): Npc | null {
+  /** Nearest pedestrian the player could greet, and only in front when a heading is given. */
+  near(x: number, z: number, r: number, face: number | null = null): Npc | null {
     let best: Npc | null = null, d = r;
     for (const n of this.list) {
       const e = Math.hypot(n.x - x, n.z - z);
-      if (n.role === 'walk' && n.react <= 0 && e < d) (d = e), (best = n);
+      if (n.role === 'walk' && n.react <= 0 && e < d && (face === null || Math.sin(face) * (n.x - x) + Math.cos(face) * (n.z - z) > e * 0.2)) (d = e), (best = n);
     }
     return best;
   }

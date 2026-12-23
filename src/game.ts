@@ -1,32 +1,42 @@
 import * as THREE from 'three';
 import { Sound } from './core/audio';
 import { Input } from './core/input';
-import { fit, goWide, view } from './core/screen';
+import { fit, goWide, holdWide, view } from './core/screen';
 import { fresh, load, owns, SaveData, store, wipe } from './core/save';
 import { clamp, damp, dampAngle, fmtTime, Rng, smooth, TAU } from './core/util';
 import { bump, jobsOf, openDay, type JobId } from './play/daily';
 import { CHAT, FOLK, Goal, GOALS, JAM_TARGET, MEDALS, RUN_TARGET } from './play/goals';
-import { CATALOG, find, MENUS, Slot } from './play/items';
+import type { Act, Kit, Score } from './play/acts/act';
+import { picture } from './play/acts/batik';
+import { ACTS, type ActKind } from './play/acts';
+import { CATALOG, find, MENUS, mine, Slot } from './play/items';
 import { KartRace, LAPS } from './play/kart';
 import { capture, spotLandmark } from './play/photo';
 import { Mode, multiplier, Player } from './play/player';
+import { makeScooter } from './play/rides';
 import { bigMap, MH, MW } from './ui/citymap';
 import { Hud, HUD_HTML } from './ui/hud';
-import { portraits } from './ui/portraits';
-import { albumBody, dailyBody, foodBody, goalsBody, helpBody, jamBody, jobsBody, kartBody, medal, Menu, pauseBody, placesBody, railBody, rm, runBody, settingsBody, viewBody, wearBody } from './ui/menu';
+import { gifts, portraits } from './ui/portraits';
+import { Boards } from './ui/boards';
+import { actsBody, albumBody, dailyBody, foodBody, goalsBody, helpBody, jamBody, jobsBody, kartBody, medal, Menu, pauseBody, placesBody, railBody, rm, runBody, settingsBody, viewBody, wearBody } from './ui/menu';
 import { BLOCKS, BOUND_X, BOUND_Z, Landmark, LANDMARKS, placeName, Spot, SPOTS, START_POS, STATIONS } from './world/layout';
+import type { Cloths } from './world/crafts';
 import { N_TRACK } from './world/track';
+import { RAIL_Y } from './world/city';
 import { studio } from './world/surface';
-import { Quality, QUALITY, SPOT_COLORS, World } from './world/world';
+import { Quality, QUALITY, SPOT_COLORS, SPOT_ICONS, World } from './world/world';
 
-type State = 'title' | 'play' | 'kart' | 'photo' | 'ride';
+type State = 'title' | 'play' | 'kart' | 'photo' | 'ride' | 'act';
 interface Way { x: number; z: number; name: string }
-interface Run { m: Mode; t: number; hold: number; cp: number }
+type Lap = Exclude<Mode, 'scoot'>;
+interface Run { m: Lap; t: number; hold: number; cp: number }
 interface Jam { t: number; score: number; hold: number }
 
 const CPS: [number, number][] = [[60, -120], [60, 0], [60, 120], [-60, 120], [-180, 120], [-180, 0], [-180, -120], [-60, -120], [0, -120]];
 const PARK = { x0: -53, x1: 53, z0: -233, z1: -127 };
-const FARE = 1.5, RENT = 2;
+const FARE = 1.5, RENT = 2, UNLOCK = 3;
+/** Metres a second while enjoying the view from the train; full speed is 26 or more. */
+const VIEW_SPEED = 7;
 
 export class Game {
   readonly scene = new THREE.Scene();
@@ -44,8 +54,14 @@ export class Game {
   private raceEnd = 0;
   private run: Run | null = null;
   private jam: Jam | null = null;
+  act: { kind: ActKind; opt: string; run: Act } | null = null;
+  boards!: Boards;
   private way: Way | null = null;
   private spot: Spot | null = null;
+  private met = false;
+  /** The hired scooter, wherever it was left standing. */
+  private parked: { x: number; z: number; a: number } | null = null;
+  private stand!: ReturnType<typeof makeScooter>;
   private boost = 0;
   private t = 0;
   private last = 0;
@@ -57,6 +73,9 @@ export class Game {
   private fadeEl!: HTMLElement;
   private quality!: Quality;
   private pixels = 1;
+  private size = '';
+  /** Shrinks the picture for good on a phone that cannot keep up. */
+  private lower = 1;
   private perf = { n: 0, t: 0, slow: 0, tier: 0 };
   private dirty = false;
   private faces: Record<string, string> = {};
@@ -74,7 +93,8 @@ export class Game {
   private selfie = false;
   private framed: Landmark | null = null;
   private shake = 0;
-  private ride: { to: string; end: number; from: number; look: number } | null = null;
+  /** `slow` is Enjoy the view, `seat` how far the camera has moved to the front window, `seen` how long each sight has been looked at. */
+  private ride: { to: string; end: number; from: number; look: number; slow: boolean; v: number; seat: number; up: number; yaw: number; seen: Record<string, number> } | null = null;
   private target = new THREE.Vector3();
   private v = new THREE.Vector3();
   private o = { x: 0, z: 0, a: 0 };
@@ -101,12 +121,16 @@ export class Game {
   }
 
   async start(progress: (p: number) => void) {
+    mine.cloth = this.save.batik;
     this.world = new World(this.scene, this.quality);
     const env = studio(this.renderer);
     this.world.mats.gloss.envMap = env;
     this.faces = portraits(this.renderer, env);
     await this.world.build(progress);
     this.player = new Player(this.scene, this.world.mats.gloss, this.save.wear, this.world.col, this.world.traffic);
+    this.stand = makeScooter(this.world.mats.gloss);
+    this.stand.root.visible = false;
+    this.scene.add(this.stand.root);
     this.ui.insertAdjacentHTML('beforeend', `<div id="fade"></div>${HUD_HTML}<div id="title"><div id="tip"><i></i>Pusing telefon</div><h1>Budak<span>Bandar</span></h1><p>Skate, cycle, race and lepak around a pocket-sized Kuala Lumpur.</p><div class="row"><button class="btn" id="play">Main sekarang</button><button class="btn ghost" id="how">How to play</button></div></div>`);
     const q = <T extends HTMLElement>(s: string) => this.ui.querySelector<T>(s)!;
     this.titleEl = q('#title');
@@ -115,6 +139,30 @@ export class Game {
     this.input.onGesture = () => this.sound.unlock();
     this.hud = new Hud(this.input, this.world.track);
     this.menu = new Menu(this.ui, (n) => this.sound.play(n));
+    this.boards = new Boards({
+      menu: this.menu, sound: this.sound, save: this.save, faces: this.faces, gifts: gifts(this.renderer, this.world.mats.gloss),
+      toast: (a, b) => this.hud.toast(a, b, 'bad'),
+      score: (kind, s, again) => {
+        this.score(kind, s, [0, 10, 20, 35], true);
+        this.goal(kind);
+        this.job(kind, kind === 'tawar' ? 3 : 1);
+        this.results(kind === 'batik' ? 'Studio Batik' : 'Tawar-menawar', '#7048e8', s.medal, s.big, s.note, again);
+      },
+      keep: (p, wear) => {
+        const v = this.save;
+        if (!wear) {
+          v.batik = mine.cloth = p;
+          if (!owns(v, 'top', 'lukis')) v.owned.push('top:lukis');
+          this.hang();
+          this.goal('batik');
+          this.job('batik');
+        } else v.wear.top = 'lukis';
+        // Repaint the shirt too if it is the one he has on
+        if (v.wear.top === 'lukis') this.player.dress(v.wear);
+        this.flushSave();
+      },
+    });
+    this.hang();
     this.sound.music = this.save.music;
     this.sound.sfx = this.save.sfx;
     this.collected = new Set(this.save.coins);
@@ -122,7 +170,10 @@ export class Game {
     this.player.place(START_POS.x, START_POS.z, START_POS.heading);
     this.resize();
     addEventListener('resize', () => this.resize());
-    addEventListener('orientationchange', () => setTimeout(() => this.resize(), 250));
+    // Phones report the new size a little after they say they have turned.
+    const turned = () => [0, 120, 350, 700].forEach((ms) => setTimeout(() => this.resize(), ms));
+    addEventListener('orientationchange', turned);
+    screen.orientation?.addEventListener?.('change', turned);
     addEventListener('pagehide', () => this.flushSave());
     // Compile shaders and upload the city before the title appears, so the first step is smooth.
     this.titleCamera(0);
@@ -139,6 +190,7 @@ export class Game {
     q('#mini').addEventListener('click', () => this.state === 'play' && this.showMap());
     q('#task').addEventListener('click', () => this.tapTask());
     q('#skip').addEventListener('click', () => this.endRide());
+    q('#sights').addEventListener('click', () => this.sights());
     q('#finder').addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest<HTMLElement>('[data-p]');
       if (!b) return;
@@ -185,9 +237,12 @@ export class Game {
 
   /* -------------------------------------------------------------- Frame */
   private resize() {
-    fit();
-    const { w, h } = view;
-    this.pixels = Math.min(devicePixelRatio || 1, this.quality.pixels);
+    // A thumb already on the glass would steer the wrong way once the picture turns under it.
+    if (fit()) this.input.reset();
+    const { w, h } = view, full = Math.min(devicePixelRatio || 1, this.quality.pixels), px = Math.max(Math.min(full, 0.8), full * this.lower), size = `${w} ${h} ${px}`;
+    if (size === this.size) return;
+    this.size = size;
+    this.pixels = px;
     this.renderer.setPixelRatio(this.pixels);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
@@ -237,6 +292,14 @@ export class Game {
         speed = k.v;
       }
     } else if (this.state === 'ride') this.riding(dt);
+    else if (this.state === 'act' && this.act) {
+      const a = this.act.run;
+      a.t += dt;
+      const wait = !a.done && this.countdown(a, dt);
+      a.step(dt, !wait && !a.done);
+      focus = a.focus;
+      speed = 0;
+    }
 
     const w = this.world;
     w.update(dt, focus, speed, this.camera, {
@@ -253,19 +316,21 @@ export class Game {
       this.tick = 0;
       this.paintHud();
     }
-    const roll = this.state === 'play' && p.grounded && p.mode !== 'walk' ? clamp(p.speed / 12, 0, 1) * (p.mode === 'bike' ? 0.35 : 1) : 0;
+    const roll = this.state === 'play' && p.grounded && p.mode !== 'walk' ? clamp(p.speed / 12, 0, 1) * (p.mode === 'bike' || p.mode === 'scoot' ? 0.35 : 1) : 0;
     const kv = this.state === 'kart' && this.race ? this.race.me.v / 17.4 : 0;
-    this.sound.mix(roll, this.state === 'kart' ? 1 : 0, kv, this.state === 'title' ? 0.4 : 1);
+    this.sound.hush = !!this.act?.run.quiet;
+    this.sound.mix(roll, this.state === 'kart' ? 1 : 0, kv, this.state === 'title' ? 0.4 : 1, this.act?.run.hiss ?? 0, this.state === 'play' && p.mode === 'scoot' && !this.menu.open ? 0.08 + clamp(p.speed / 13.6, 0, 1) * 0.92 : 0);
     if (this.dirty && this.t % 4 < dt) this.flushSave();
   }
 
   private paintHud() {
     if (this.state === 'title') return;
     const p = this.player, w = this.world, s = this.save, h = this.hud;
+    if (this.act) return h.stats(s.rm, s.energy, false, '', ''), h.panel(this.act.run.panel());
     const r = this.race, x = r ? r.me.x : p.pos.x, z = r ? r.me.z : p.pos.z;
     h.stats(s.rm, s.energy, this.boost > 0, placeName(x, z), w.sky.label);
     const cp = this.run ? CPS[this.run.cp] : null, way = cp ? { x: cp[0], z: cp[1], name: 'Next gate' } : this.way;
-    const dots = r ? r.karts.filter((k) => !k.me).map((k) => ({ x: k.x, z: k.z, c: '#ffffff' })) : [];
+    const dots: { x: number; z: number; c: string }[] = r ? r.karts.filter((k) => !k.me).map((k) => ({ x: k.x, z: k.z, c: '#ffffff' })) : this.parked && !this.run ? [{ x: this.parked.x, z: this.parked.z, c: '#c77dff' }] : [];
     h.drawMini(x, z, r ? r.me.a : p.heading, this.yaw, way, dots, r ? 62 : 105);
     h.way(cp ? `Next gate  ${Math.round(Math.hypot(cp[0] - x, cp[1] - z))} m` : null);
     this.paintTask(x, z);
@@ -309,6 +374,7 @@ export class Game {
     f.slow = 0;
     f.tier++;
     if (f.tier <= 2 && this.pixels > 0.85) {
+      this.lower *= 0.8;
       this.pixels = Math.max(0.8, this.pixels * 0.8);
       this.renderer.setPixelRatio(this.pixels);
     } else if (this.quality.shadow) {
@@ -382,11 +448,12 @@ export class Game {
         this.goal('skate');
       } else {
         if (p.mode === 'bike') this.hud.toast('Bike returned', 'Another rental stand is never far.');
+        if (p.mode === 'scoot') this.leaveScooter(), this.hud.toast('e-Skuter parked', 'It waits right here for you.');
         p.setMode('walk');
       }
     }
     if (Math.hypot(i.x, i.y) > 0.1 || i.held('jump')) p.emote = null;
-    p.update(dt, held ? { x: 0, y: 0, jump: false, trick: false } : { x: i.x, y: i.y, jump: i.take('jump'), trick: i.take('trick') }, this.yaw, this.t);
+    p.update(dt, held ? { x: 0, y: 0, jump: false, trick: false, rush: false } : { x: i.x, y: i.y, jump: i.take('jump'), trick: i.take('trick'), rush: i.take('rush') }, this.yaw, this.t);
     p.pos.x = clamp(p.pos.x, -BOUND_X, BOUND_X);
     p.pos.z = clamp(p.pos.z, -BOUND_Z, BOUND_Z);
 
@@ -407,18 +474,29 @@ export class Game {
 
     // What can the player interact with here?
     this.spot = null;
-    let label: string | null = null;
+    let label: string | null = null, sign = 'chat';
     if (!this.run && !this.jam) {
       let best = 3.4;
       for (const q of SPOTS) {
         const d = Math.hypot(q.x - p.pos.x, q.z - p.pos.z);
         if (d < best && p.pos.y < 3) (best = d), (this.spot = q);
       }
-      if (this.spot) label = this.prompt(this.spot);
-      const n = !this.spot && p.speed < 5 ? this.world.crowd.near(p.pos.x, p.pos.z, 2.6) : null;
+      if (this.spot) (label = this.prompt(this.spot)), (sign = SPOT_ICONS[this.spot.kind]);
+      const w = this.parked;
+      // Your own scooter comes first when it is the closest thing around.
+      const mine = !!w && p.mode === 'walk' && p.pos.y < 3 && Math.hypot(w.x - p.pos.x, w.z - p.pos.z) < Math.min(2.4, this.spot ? best : 9);
+      if (mine) (label = 'Ride your e-skuter'), (sign = 'scoot'), (this.spot = null);
+      // People: only when walking up to somebody, and held on to for a moment so the button does not blink.
+      const n = !this.spot && !mine && p.mode === 'walk' && p.speed < 5 && p.grounded ? this.world.crowd.near(p.pos.x, p.pos.z, this.met ? 3.1 : 2.5, this.met ? null : p.heading) : null;
+      this.met = !!n;
       if (n) label = 'Say hi';
       if (label && i.take('use')) {
-        if (this.spot) this.enter(this.spot);
+        if (mine) {
+          p.heading = this.yaw = w!.a;
+          p.pos.x = w!.x;
+          p.pos.z = w!.z;
+          this.mount();
+        } else if (this.spot) this.enter(this.spot);
         else if (n) {
           n.react = 4;
           const c = this.rng.pick(CHAT[n.kind]);
@@ -430,8 +508,9 @@ export class Game {
       if (i.take('camera') && p.grounded) return this.enterPhoto();
       if (i.take('map')) return this.showMap();
     }
-    this.hud.use(label);
+    this.hud.use(label, sign);
     this.hud.setPad(p.mode, !!this.run || !!this.jam);
+    this.hud.rush(p.charge, p.rush > 0, p.rest);
 
     if (this.way && Math.hypot(this.way.x - p.pos.x, this.way.z - p.pos.z) < 7) {
       this.hud.toast('You have arrived', this.way.name, 'good');
@@ -449,10 +528,10 @@ export class Game {
       this.walked = 0;
     }
 
-    const sk = p.mode === 'skate', bk = p.mode === 'bike';
+    const sk = p.mode === 'skate', bk = p.mode === 'bike' || p.mode === 'scoot';
     // Swing round with the skater on a quarter pipe, so holding the stick forward keeps meaning forward.
     if (p.vert > 0) this.yaw = dampAngle(this.yaw, p.heading, 3.6, dt);
-    this.rig(dt, p.pos.x, p.pos.y + (bk ? 1.55 : 1.45), p.pos.z, p.heading, p.speed, (bk ? 5.6 : sk ? 5.1 : 4.5) + p.speed * 0.08, sk || bk ? 2.5 : 1.3, 56 + p.speed * 0.7);
+    this.rig(dt, p.pos.x, p.pos.y + (bk ? 1.55 : 1.45), p.pos.z, p.heading, p.speed, (bk ? 5.6 : sk ? 5.1 : 4.5) + p.speed * 0.08, sk || bk ? 2.5 : 1.3, 56 + p.speed * 0.7 + (p.rush > 0 ? 9 : 0));
   }
 
   private prompt(s: Spot) {
@@ -464,6 +543,10 @@ export class Game {
       case 'carfree': return 'Join Car Free Morning';
       case 'rail': return `Enter ${s.name}`;
       case 'bike': return this.player.mode === 'bike' ? 'Return the bike' : `Rent a bike, ${rm(RENT)}`;
+      case 'scoot': return this.player.mode === 'scoot' ? 'Return the e-skuter' : `Rent an e-skuter, ${rm(UNLOCK)}`;
+      case 'batik': return 'Paint a batik';
+      case 'tawar': return 'Haggle for crafts';
+      default: return ACTS[s.kind].ask;
     }
   }
 
@@ -480,16 +563,64 @@ export class Game {
         this.hud.toast('Bike returned');
       } else if (sv.rm < RENT) this.broke();
       else {
+        this.dropScooter();
         this.earn(-RENT);
         p.setMode('bike');
         this.sound.play('bell');
         this.hud.toast('Bike rented', 'Get off any time to give it back.');
       }
+    } else if (s.kind === 'scoot') {
+      if (p.mode === 'scoot') {
+        p.setMode('walk');
+        this.hud.toast('e-Skuter returned', 'Terima kasih!');
+      } else if (sv.rm < UNLOCK) this.broke();
+      else {
+        this.earn(-UNLOCK);
+        p.heading = this.yaw = s.a!;
+        this.mount();
+        this.sound.play('buy');
+        this.hud.toast('e-Skuter unlocked', 'No pedalling, no sweat. Park it anywhere.');
+        this.goal('skuter');
+      }
     } else if (s.kind === 'skate')
       this.menu.show({ title: 'Skate Jam', tint: '#b8420f', body: jamBody(sv), foot: '<button class="btn go" data-do="start">Drop in</button>', onClick: () => (this.menu.hide(), this.startJam()) });
     else if (s.kind === 'kart')
       this.menu.show({ title: 'Litar Go-Kart KL', tint: '#b71f28', body: kartBody(sv), foot: '<button class="btn go" data-do="start">Start race</button>', onClick: () => (this.menu.hide(), this.startKart()) });
-    else this.menu.show({ title: 'KL Car Free Morning', tint: '#0b7a4b', body: runBody(sv), onClick: (d) => (this.menu.hide(), this.startRun(d.m as Mode)) });
+    else if (s.kind === 'batik') this.boards.batik();
+    else if (s.kind === 'tawar') this.boards.tawar();
+    else if (s.kind !== 'carfree') {
+      const k = s.kind, a = ACTS[k];
+      this.menu.show({ title: a.title, tint: a.tint, body: a.body(sv), foot: a.go ? `<button class="btn go" data-do="start">${a.go}</button>` : '', onClick: (d) => (this.menu.hide(), this.startAct(k, d.opt ?? '')) });
+    } else this.menu.show({ title: 'KL Car Free Morning', tint: '#0b7a4b', body: runBody(sv), onClick: (d) => (this.menu.hide(), this.startRun(d.m as Lap)) });
+  }
+
+  private mount() {
+    this.parked = null;
+    this.stand.root.visible = false;
+    this.player.setMode('scoot');
+    this.sound.play('check');
+  }
+  private dropScooter() {
+    if (this.player.mode === 'scoot') this.leaveScooter();
+  }
+  /** Stand the scooter beside the player, on whichever side has room. */
+  private leaveScooter() {
+    const p = this.player, col = this.world.col, a = p.heading;
+    let x = p.pos.x, z = p.pos.z;
+    for (const s of [-0.75, 0.75]) {
+      const u = p.pos.x + Math.cos(a) * s, v = p.pos.z - Math.sin(a) * s;
+      if (!col.inside(u, p.pos.y + 0.5, v, 0.5) && Math.abs(col.ground(u, v, p.pos.y, 0.5) - p.pos.y) < 0.3) {
+        x = u;
+        z = v;
+        break;
+      }
+    }
+    this.parked = { x, z, a };
+    const r = this.stand.root;
+    r.visible = true;
+    r.position.set(x, col.ground(x, z, p.pos.y, 0.5), z);
+    r.rotation.set(0, a, 0.09, 'YXZ');
+    this.stand.turn(0.35);
   }
 
   /* -------------------------------------------------------------- Activities */
@@ -502,6 +633,7 @@ export class Game {
   }
   private startJam() {
     this.fade(() => {
+      this.dropScooter();
       this.player.setMode('skate');
       this.player.place(0, -146, Math.PI);
       this.yaw = Math.PI;
@@ -531,9 +663,10 @@ export class Game {
       this.results('Skate Jam', '#b8420f', m, sc.toLocaleString(), m ? '' : `Bronze needs ${JAM_TARGET[0].toLocaleString()}. Chain flips into a grind to multiply.`, () => this.startJam());
     }
   }
-  private startRun(m: Mode) {
+  private startRun(m: Lap) {
     this.fade(() => {
       this.world.sky.setTime(0, 7.05);
+      this.dropScooter();
       this.player.setMode(m);
       this.player.place(-8, -122.5, Math.PI / 2);
       this.yaw = Math.PI / 2;
@@ -581,6 +714,7 @@ export class Game {
   }
   private startKart() {
     this.fade(() => {
+      this.dropScooter();
       this.player.group.visible = false;
       this.player.setMode('walk');
       this.setWay(null);
@@ -630,6 +764,57 @@ export class Game {
     };
     fade ? this.fade(go) : go();
   }
+  /* Activities with their own stage: busking, sepak raga, the tower jump, swan boats and teh tarik */
+  startAct(kind: ActKind, opt = '') {
+    this.fade(() => {
+      this.dropScooter();
+      this.act?.run.dispose();
+      this.setWay(null);
+      this.comboHide = 0;
+      this.hud.combo('', '', 'off');
+      this.hud.hush();
+      this.state = 'act';
+      const kit: Kit = { scene: this.scene, cam: this.camera, world: this.world, sound: this.sound, input: this.input, hud: this.hud, player: this.player, save: this.save }, d = ACTS[kind], run = d.make(kit, opt);
+      this.act = { kind, opt, run };
+      this.input.reset();
+      run.finish = (s) => {
+        this.score(d.key(opt), s, d.pay, d.high);
+        if (s.medal) this.goal(d.goal);
+        const n = d.count(s);
+        if (n) this.job(d.job, n);
+        this.results(d.title, d.tint, s.medal, s.big, s.note, () => this.startAct(kind, opt), () => this.leaveAct());
+      };
+    });
+  }
+  private leaveAct() {
+    this.fade(() => {
+      const a = this.act;
+      if (!a) return;
+      const [x, z, h] = a.run.exit ?? ACTS[a.kind].exit;
+      a.run.dispose();
+      this.act = null;
+      this.state = 'play';
+      this.setWay(this.way);
+      this.hud.count('');
+      this.hud.panel(null);
+      this.player.place(x, z, h);
+      this.player.group.visible = true;
+      this.yaw = h;
+      this.pitch = 0.17;
+      this.sinceDrag = 9;
+      this.fov = this.camera.fov;
+      this.tick = 1;
+    });
+  }
+  private score(key: string, s: Score, pay: readonly number[], high: boolean) {
+    const old = this.save.best[key];
+    this.reward(key, s.medal, pay[s.medal], s.best ?? 0, high);
+    if (s.best === null) old === undefined ? delete this.save.best[key] : (this.save.best[key] = old);
+  }
+  /** Hang the player's cloth at the studio in Pasar Seni. */
+  private hang() {
+    if (this.save.batik) (this.scene.getObjectByName('batik')!.userData.cloths as Cloths).show(this.save.batik);
+  }
   private reward(key: string, m: number, pay: number, best: number, high: boolean) {
     const s = this.save, old = s.medals[key] ?? 0;
     // Repeat wins still pay, just less, so the first of each medal feels special.
@@ -645,7 +830,7 @@ export class Game {
   private results(title: string, tint: string, m: number, big: string, extra: string, again: () => void, done: () => void = () => {}) {
     this.sound.play(m ? 'win' : 'back');
     this.player.emote = m ? 'cheer' : null;
-    this.hud.setPad('none');
+    if (!this.act) this.hud.setPad('none');
     this.menu.show({
       title, tint, closable: false,
       body: `<div class="result">${medal(m)}<strong>${big}</strong><b>${m ? `${MEDALS[m]}!` : 'No medal this time'}${this.lastPay ? ` You earned ${rm(this.lastPay)}.` : ''}</b>${extra.startsWith('<') ? extra : `<span>${extra}</span>`}</div>`,
@@ -661,7 +846,6 @@ export class Game {
   /* -------------------------------------------------------------- Photo mode */
   private enterPhoto() {
     const p = this.player;
-    if (p.mode === 'bike') p.speed = 0;
     p.finishCombo();
     p.speed = 0;
     this.state = 'photo';
@@ -734,13 +918,14 @@ export class Game {
       const a = T.near(A.x, A.z), b = T.near(B.x, B.z);
       T.ride = true;
       T.s = a + 8;
-      this.ride = { to, from: a + 8, end: b + 8 > a + 8 ? b + 8 : b + 8 + T.length, look: 0 };
+      this.ride = { to, from: a + 8, end: b + 8 > a + 8 ? b + 8 : b + 8 + T.length, look: 0, slow: false, v: 2.5, seat: 0, up: 0, yaw: T.at(a + 8, this.o).a, seen: {} };
+      this.dropScooter();
       this.player.setMode('walk');
       this.player.group.visible = false;
       this.state = 'ride';
       this.hud.use(null);
       this.hud.setPad('ride');
-      this.ui.querySelector<HTMLElement>('#skip')!.hidden = false;
+      this.hud.trip(false);
       this.hud.toast(`Next stop: ${B.name}`, 'Drag to look around.');
     });
   }
@@ -748,30 +933,84 @@ export class Game {
     const r = this.ride;
     if (!r) return;
     const T = this.world.train, total = r.end - r.from, gone = T.s - r.from, left = r.end - T.s;
-    const top = Math.max(26, total / 17);
-    T.s += Math.max(2.5, Math.min(top, 5 + gone * 1.1, 2 + left * 0.9)) * dt;
+    const top = r.slow ? VIEW_SPEED : Math.max(26, total / 17);
+    // Ease between the two speeds, but always brake for the platform.
+    r.v = damp(r.v, Math.min(top, 5 + gone * 1.1), 1.6, dt);
+    T.s += Math.max(2.5, Math.min(r.v, 2 + left * 0.9)) * dt;
     T.at(T.s - 8, this.o);
     const p = this.player.pos;
     p.set(this.o.x, 0, this.o.z);
-    r.look -= this.input.lookX * 0.005 * this.save.look;
-    this.pitch = clamp(this.pitch + this.input.lookY * 0.004, 0.05, 1);
+    const i = this.input;
+    if (i.lookX || i.lookY) this.sinceDrag = 0;
+    else this.sinceDrag += dt;
+    r.look -= i.lookX * 0.005 * this.save.look;
+    if (r.slow) r.up = clamp(r.up - i.lookY * 0.004 * this.save.look, -0.5, 0.9);
+    else this.pitch = clamp(this.pitch + i.lookY * 0.004, 0.05, 1);
     const a = this.o.a + r.look + 0.62 + Math.sin(this.t * 0.22) * 0.25;
     this.yaw = this.o.a;
     const c = this.camera, d = 17;
     this.v.set(this.o.x - Math.sin(a) * d, 10 + Math.sin(this.pitch) * d, this.o.z - Math.cos(a) * d);
-    c.position.lerp(this.v, gone < 4 ? 1 : 1 - Math.exp(-4 * dt));
+    // Outside view: it trails the train, so keep it apart from the seat below.
+    this.trail.lerp(this.v, gone < 4 ? 1 : 1 - Math.exp(-4 * dt));
+    c.position.copy(this.trail);
     c.lookAt(this.o.x, 10.4, this.o.z);
-    if (c.fov !== 60) {
-      c.fov = this.fov = 60;
+    r.seat = clamp(r.seat + (r.slow ? dt : -dt) / 1.3, 0, 1);
+    this.frontSeat(r, dt);
+    const fov = 60 + 6 * r.seat;
+    if (Math.abs(c.fov - fov) > 0.01) {
+      c.fov = this.fov = fov;
       c.updateProjectionMatrix();
     }
     if (left <= 0.3) this.endRide();
   }
+  private trail = new THREE.Vector3();
+  private qa = new THREE.Quaternion();
+  /** Toggle between full speed and a slow ride at the front window. */
+  private sights() {
+    const r = this.ride;
+    if (!r) return;
+    r.slow = !r.slow;
+    r.look = r.up = 0;
+    this.sinceDrag = 9;
+    this.sound.play('ui');
+    this.hud.trip(r.slow);
+    if (r.slow) this.hud.toast('Front seat, best seat', 'Drag to look anywhere you like.', 'info', 3200);
+  }
+  /** The front seat: looks down the track, and turns to each landmark as it comes by unless the player is looking around. */
+  private frontSeat(r: NonNullable<Game['ride']>, dt: number) {
+    const T = this.world.train, f = T.at(T.s + 5.4, this.o), x = f.x, y = RAIL_Y + 3.05, z = f.z;
+    r.yaw = r.seat > 0 ? dampAngle(r.yaw, f.a, 3, dt) : f.a;
+    if (r.slow && this.sinceDrag > 2.5) {
+      let best: Landmark | null = null, look = Math.sin(this.t * 0.35) * 0.16, up = 0.05, d = 1e9;
+      for (const l of LANDMARKS) for (const [lx, ly, lz] of l.focus) {
+        if (r.seen[l.id] > 7) continue;
+        const far = Math.hypot(lx - x, lz - z), turn = Math.atan2(Math.sin(Math.atan2(lx - x, lz - z) - r.yaw), Math.cos(Math.atan2(lx - x, lz - z) - r.yaw));
+        // Close enough to matter, not behind the train, nearest first, and a few seconds each.
+        if (far < Math.min(150, l.max * 0.62) && Math.abs(turn) < 1.75 && far < d) (d = far), (best = l), (look = turn), (up = clamp(Math.atan2(ly * 0.62 - y, far), -0.12, 0.5));
+      }
+      r.look = damp(r.look, look, 1.1, dt);
+      r.up = damp(r.up, up, 1.1, dt);
+      if (best && r.seat >= 1 && Math.abs(r.look - look) < 0.5) {
+        if (!r.seen[best.id]) this.hud.toast(best.name, best.fact, 'good', 6500);
+        r.seen[best.id] = (r.seen[best.id] ?? 0) + dt;
+      }
+    }
+    if (r.seat <= 0) return;
+    const c = this.camera, k = smooth(0, 1, r.seat), a = r.yaw + r.look, h = Math.cos(r.up);
+    this.v.set(x, y, z);
+    this.qa.copy(c.quaternion);
+    c.position.lerp(this.v, k);
+    this.v.set(c.position.x + Math.sin(a) * h, c.position.y + Math.sin(r.up), c.position.z + Math.cos(a) * h);
+    c.lookAt(this.v);
+    c.quaternion.slerpQuaternions(this.qa, this.v2.copy(c.quaternion), k);
+    this.yaw = a;
+  }
+  private v2 = new THREE.Quaternion();
   private endRide() {
     const r = this.ride;
     if (!r) return;
     this.ride = null;
-    this.ui.querySelector<HTMLElement>('#skip')!.hidden = true;
+    this.hud.trip(null);
     this.fade(() => {
       const s = STATIONS.find((q) => q.id === r.to)!, T = this.world.train;
       T.ride = false;
@@ -851,7 +1090,8 @@ export class Game {
   }
   private setWay(w: Way | null) {
     this.way = w;
-    this.beam(w ? [w.x, w.z] : null);
+    // The tower jump borrows the beam for its landing spot
+    if (!this.act) this.beam(w ? [w.x, w.z] : null);
   }
   private beam(p: [number, number] | null) {
     const b = this.world.beam;
@@ -876,7 +1116,7 @@ export class Game {
     const bonus = openDay(this.save);
     if (bonus) this.earn(bonus);
     this.paintHud();
-    if (this.input.touch) void goWide();
+    if (this.input.touch) holdWide();
     this.brief = 0.8;
     if (!this.save.seenHelp) {
       this.save.seenHelp = true;
@@ -893,7 +1133,7 @@ export class Game {
   private showPause() {
     if (this.state === 'photo') this.exitPhoto();
     if (this.state === 'ride') return;
-    const act = this.run ? 'Car Free Morning' : this.jam ? 'Skate Jam' : this.race ? 'the race' : null;
+    const act = this.run ? 'Car Free Morning' : this.jam ? 'Skate Jam' : this.race ? 'the race' : this.act ? ACTS[this.act.kind].title : null;
     this.input.reset();
     this.sound.play('ui');
     this.menu.show({
@@ -901,6 +1141,7 @@ export class Game {
       onClick: (d) => {
         if (d.do === 'map') this.showMap();
         else if (d.do === 'goals') this.showGoals();
+        else if (d.do === 'acts') this.menu.show({ title: 'Activities', tint: '#7048e8', body: actsBody(this.save), onClick: (q) => q.id && this.guide(q.id) });
         else if (d.do === 'jobs') this.menu.show({ title: "Today's jobs", tint: '#a35a0c', body: jobsBody(this.save) });
         else if (d.do === 'full') document.fullscreenElement ? void document.exitFullscreen() : void goWide();
         else if (d.do === 'album') this.showAlbum();
@@ -917,6 +1158,7 @@ export class Game {
     this.beam(null);
     this.hud.count('');
     if (this.race) this.leaveKart(true);
+    if (this.act) this.leaveAct();
   }
   private guide(id: string) {
     const s = SPOTS.find((q) => q.id === id)!;
@@ -979,7 +1221,7 @@ export class Game {
   }
   private showWear(slot: Slot, shop: boolean, title: string) {
     this.menu.show({
-      title, tint: '#a3245a', body: wearBody(this.save, slot, shop),
+      title, tint: '#a3245a', body: wearBody(this.save, slot, shop, slot === 'top' && this.save.batik ? picture(this.save.batik, 160) : ''),
       onClick: (d) => {
         const s = this.save;
         if (d.do === 'tab') return this.showWear(d.slot as Slot, shop, title);
@@ -1056,6 +1298,7 @@ export class Game {
     return {
       state: this.state, mode: p.mode, pos: p.pos.toArray().map((n) => +n.toFixed(2)), heading: +(p.heading % TAU).toFixed(2), speed: +p.speed.toFixed(2), grounded: p.grounded, grind: !!p.grind, bail: p.bailT > 0,
       rm: this.save.rm, energy: +this.save.energy.toFixed(1), done: this.save.done, photos: Object.keys(this.save.photos), clock: this.world.sky.label, menu: this.menu.open ? this.menu.el.dataset.title : null,
+      act: this.act && { kind: this.act.kind, hold: +this.act.run.hold.toFixed(2), done: this.act.run.done },
       run: this.run && { ...this.run }, jam: this.jam && { ...this.jam }, race: this.race && { phase: this.race.phase, lap: this.race.lap, place: this.race.place, v: +this.race.me.v.toFixed(1), prog: this.race.karts.map((k) => Math.round(k.prog)) },
       gpu: { calls: i.render.calls, tris: i.render.triangles, geos: i.memory.geometries, tex: i.memory.textures }, pixels: this.pixels, quality: this.quality.name,
     };

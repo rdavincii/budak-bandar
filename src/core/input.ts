@@ -1,8 +1,8 @@
 import { point } from './screen';
 import { clamp } from './util';
 
-export type Action = 'jump' | 'trick' | 'use' | 'mode' | 'camera' | 'map' | 'pause' | 'brake' | 'shutter';
-const KEYS: Record<string, Action> = { Space: 'jump', KeyF: 'trick', KeyE: 'use', KeyQ: 'mode', KeyC: 'camera', KeyM: 'map', Escape: 'pause', KeyP: 'pause', Enter: 'shutter' };
+export type Action = 'jump' | 'trick' | 'use' | 'mode' | 'camera' | 'map' | 'pause' | 'brake' | 'shutter' | 'rush';
+const KEYS: Record<string, Action> = { Space: 'jump', KeyF: 'trick', KeyE: 'use', KeyQ: 'mode', KeyC: 'camera', KeyM: 'map', Escape: 'pause', KeyP: 'pause', Enter: 'shutter', KeyR: 'rush' };
 
 /** One intent layer shared by touch, mouse and keyboard. */
 export class Input {

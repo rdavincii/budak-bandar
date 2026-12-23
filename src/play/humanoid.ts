@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { damp, TAU } from '../core/util';
 import { assemble, cloth, figureMat, parts, type Palette, type Print } from './figure';
-import { find, type Wear } from './items';
-import { BONES, poseRig, REST, solve, stride, type Pose, type Rig } from './rig';
+import { fabric, mainDye, sample } from './acts/batik';
+import { find, mine, type Wear } from './items';
+import { BONES, chest, palm, poseRig, REST, solve, stride, type Pose, type Rig } from './rig';
 export type { Pose };
 
 const shade = (c: number, k: number) => {
@@ -17,6 +18,10 @@ export class Humanoid {
   readonly root = new THREE.Group();
   /** Pivot for tricks and tumbles. */
   readonly body = new THREE.Group();
+  /** Left and right palm: hang things here to put them in his hands. */
+  readonly hands = [new THREE.Group(), new THREE.Group()] as const;
+  /** Moves with his chest, in standing coordinates. */
+  readonly chest = new THREE.Group();
   private mesh: THREE.Mesh;
   private bones = Array.from({ length: BONES * 3 }, () => new THREE.Vector4());
   private flat = new Float32Array(BONES * 12);
@@ -33,7 +38,8 @@ export class Humanoid {
     this.mesh.castShadow = this.mesh.receiveShadow = true;
     this.mesh.frustumCulled = false;
     this.root.add(this.body);
-    this.body.add(this.mesh);
+    this.body.add(this.mesh, this.chest, ...this.hands);
+    for (const h of [this.chest, ...this.hands]) h.matrixAutoUpdate = false;
     this.dress(wear);
     this.pose(0);
   }
@@ -48,7 +54,7 @@ export class Humanoid {
       this.mesh.geometry = assemble(parts('npc/racer/0'), { skin, top: top.main, low: low.col, shoe: 0xf1f1ee, hat: { col: hat.col, rough: 0.25 }, hatalt: { col: top.main, rough: 0.3 }, visor: { col: 0x10161d, rough: 0.08 } });
       return;
     }
-    const style = top.style, legs = low.style;
+    const style = top.style, legs = low.style, own = top.id === 'lukis' ? mine.cloth ?? sample('raya') : null;
     const pal: Palette = {
       skin, hair: { col: 0x1b1412, rough: 0.5 }, shoe: { col: SHOE, rough: 0.55 }, sole: { col: 0xf7f5ef, rough: 0.7 }, sock: legs === 'long' ? undefined : 0xf4f6f7,
       top: top.main, topalt: top.alt, topdark: shade(top.main, 0.7), under: 0xf4f1ea, samping: 0x7c1424, low: low.col,
@@ -65,7 +71,8 @@ export class Humanoid {
     const cut = style === 'stripes' ? 'jersey' : style === 'batik' || top.id === 'sekolah' ? 'shirt' : style === 'plain' ? 'tee' : style;
     list.push(...parts('top/' + cut));
     list.push(...parts(legs === 'long' ? (low.id === 'cargo' ? 'low/cargo' : 'low/long') : 'low/' + legs));
-    if (cut === 'shirt') pal.topalt = style === 'batik' ? shade(top.main, 0.75) : 0xe9edf2;
+    if (own) pal.top = new THREE.Color(mainDye(own)).getHex(), (pal.topalt = shade(pal.top as number, 0.72));
+    else if (cut === 'shirt') pal.topalt = style === 'batik' ? shade(top.main, 0.75) : 0xe9edf2;
     if (cut === 'tee') pal.topalt = shade(top.main, 0.88);
 
     // One cloth print at a time: the top wins, a plain top lets the sarong show its checks
@@ -73,8 +80,8 @@ export class Humanoid {
     const only = print === 'songket' ? 'samping' : print === 'pelikat' ? 'low' : 'top';
     this.mesh.geometry = assemble(list.map((p) => (p.print && p.slot !== only ? { ...p, print: false } : p)), pal);
     if (print !== 'none') {
-      U.uCloth.value = print === 'pelikat' ? cloth(print, low.col, 0xffffff) : cloth(print, top.main, print === 'logo' ? 0x1b2a3a : top.alt);
-      print === 'logo' ? U.uPrint.value.set(4.6, 1, 0, 1.215) : U.uPrint.value.set(print === 'batik' ? 2.7 : print === 'songket' ? 5 : 3.2, 0, 0, 0);
+      U.uCloth.value = own ? fabric(own) : print === 'pelikat' ? cloth(print, low.col, 0xffffff) : cloth(print, top.main, print === 'logo' ? 0x1b2a3a : top.alt);
+      print === 'logo' ? U.uPrint.value.set(4.6, 1, 0, 1.215) : U.uPrint.value.set(own ? 1.9 : print === 'batik' ? 2.7 : print === 'songket' ? 5 : 3.2, 0, 0, 0);
     }
   }
 
@@ -94,6 +101,16 @@ export class Humanoid {
   private pose(hipZ: number) {
     solve(this.r, this.flat, 0, hipZ);
     this.bones.forEach((b, i) => b.fromArray(this.flat, i * 4));
+    this.hands.forEach((h, i) => (palm(!i, h.matrix), (h.matrixWorldNeedsUpdate = true)));
+    chest(this.chest.matrix);
+    this.chest.matrixWorldNeedsUpdate = true;
+  }
+  dispose() {
+    this.root.removeFromParent();
+    this.look.U.uCloth.value?.dispose();
+    this.mesh.geometry.dispose();
+    this.look.m.dispose();
+    this.look.depth.dispose();
   }
   /** Snap straight to a pose, e.g. for menus and spawns. */
   snap(pose: Pose) {

@@ -3,13 +3,14 @@ import { Rng, TAU } from '../core/util';
 import { backdrop, boundary, condos, offices, pavement, railway, roads, shops, streetSide } from './city';
 import { Collision } from './collision';
 import { Crowd } from './crowd';
+import { scooters } from './props';
 import { Geo } from './geo';
 import { Anim, Build, hillH, LANDMARK_BUILDERS, TRX_ROOF } from './landmarks';
 import { baseGround, BLOCKS, KERB, ROUTE_START, Spot, SPOTS } from './layout';
 import { Chunk, Mats } from './mats';
 import { Sky } from './sky';
 import { buildTrack, Track } from './track';
-import { Fleet } from './solid';
+import { Fleet, glossGeo, pieces } from './solid';
 import { Traffic } from './traffic';
 import { Train } from './train';
 
@@ -23,12 +24,15 @@ export interface Quality {
   view: number;
 }
 export const QUALITY: Record<Quality['name'], Quality> = {
-  low: { name: 'low', pixels: 1, shadow: 0, range: 40, npcs: 28, cars: 12, view: 260 },
-  medium: { name: 'medium', pixels: 1.5, shadow: 1024, range: 42, npcs: 46, cars: 20, view: 390 },
-  high: { name: 'high', pixels: 2, shadow: 2048, range: 60, npcs: 64, cars: 28, view: 640 },
+  low: { name: 'low', pixels: 1, shadow: 0, range: 40, npcs: 32, cars: 12, view: 260 },
+  medium: { name: 'medium', pixels: 1.5, shadow: 1024, range: 42, npcs: 52, cars: 20, view: 390 },
+  high: { name: 'high', pixels: 2, shadow: 2048, range: 60, npcs: 70, cars: 28, view: 640 },
 };
 const TALL = new Set(['klcc', 'm118', 'trx', 'kltower', 'bts']);
-export const SPOT_COLORS: Record<Spot['kind'], string> = { food: '#f08a24', shop: '#d6336c', skate: '#ffc61a', kart: '#e2383f', carfree: '#12a566', rail: '#1c6dd0', bike: '#14a3b8' };
+export const SPOT_COLORS: Record<Spot['kind'], string> = { food: '#f08a24', shop: '#d6336c', skate: '#ffc61a', kart: '#e2383f', carfree: '#12a566', rail: '#1c6dd0', bike: '#14a3b8', batik: '#7048e8', busk: '#7048e8', tawar: '#7048e8', scoot: '#a11bd1', raga: '#0b7a4b', terjun: '#0d3b9e', perahu: '#3a9bdc', tarik: '#8a4b14' };
+
+/** What the action button shows at each kind of place. */
+export const SPOT_ICONS: Record<Spot['kind'], string> = { food: 'mug', shop: 'shirt', skate: 'skate', kart: 'kart', carfree: 'run', rail: 'train', bike: 'bike', scoot: 'scoot', batik: 'brush', busk: 'note', tawar: 'bag', raga: 'sepak', terjun: 'chute', perahu: 'drop', tarik: 'mug' };
 
 interface ChunkInfo { meshes: THREE.Mesh[]; cx: number; cz: number; r: number; tall: boolean }
 
@@ -100,6 +104,7 @@ export class World {
       else if (b.kind === 'kart') buildTrack(b, ch, k, this.track);
       else LANDMARK_BUILDERS[b.kind]?.(b, ch, k);
       streetSide(b, ch, k);
+      for (const s of SPOTS) if (s.kind === 'scoot' && s.x > b.x0 && s.x < b.x1 && s.z > b.z0 && s.z < b.z1) scooters(ch, k, s.x - Math.sin(s.a!) * 1.9, s.z - Math.cos(s.a!) * 1.9, s.a!);
       if (b.id % 2) await tick();
       else done++;
     }
@@ -125,7 +130,17 @@ export class World {
     this.crowd = new Crowd(scene, this.q.npcs, mats.solid, [
       { x: 100, z: 97.4, a: 0 }, { x: -132, z: -261.8, a: 0 }, { x: 6, z: 66.8, a: Math.PI }, { x: -233.2, z: 178, a: -Math.PI / 2 },
       { x: -340, z: 215.4, a: 0 }, { x: 236, z: -199.6, a: 0 }, { x: -245.4, z: 203, a: Math.PI / 2 }, { x: 302.5, z: 249.6, a: Math.PI },
+      { x: -312.9, z: 188, a: -Math.PI / 2 }, { x: -320.9, z: 184, a: Math.PI / 2 }, { x: -384.2, z: 205.2, a: 0 }, { x: -113, z: -14.2, a: 0 }, { x: -371.4, z: 283.9, a: Math.PI },
     ]);
+    const moor = scene.getObjectByName('moored')!, tints = [0xffffff, 0xffc2d6, 0xbfe3ff];
+    (moor.userData.at as number[][]).forEach(([x, z, a], i) => {
+      const m = new THREE.Mesh(glossGeo(pieces('angsa', { paint: tints[i] })), mats.gloss);
+      m.position.set(x, -0.14, z);
+      m.rotation.y = a;
+      m.castShadow = m.receiveShadow = true;
+      moor.add(m);
+      this.anims.push((t) => (m.position.y = -0.14 + Math.sin(t * 1.5 + i * 2) * 0.022));
+    });
     this.train = new Train(scene, mats.gloss);
     await tick();
     this.makeCoins(k.rng);
@@ -325,6 +340,61 @@ export function drawIcon(g: CanvasRenderingContext2D, kind: Spot['kind']) {
       L(-12, -4, 12, -4);
       L(-9, 13, -14, 21);
       L(9, 13, 14, 21);
+      break;
+    case 'batik':
+      L(-20, -14, 20, -14);
+      L(-15, -14, -15, 16, 15, 16, 15, -14);
+      for (let i = 0; i < 5; i++) C(Math.sin((i / 5) * TAU) * 7, 2 - Math.cos((i / 5) * TAU) * 7, 3.6, true);
+      break;
+    case 'busk':
+      C(-9, 13, 6, true);
+      C(12, 8, 6, true);
+      L(-4, 12, -4, -15, 17, -20, 17, 7);
+      L(-4, -6, 17, -11);
+      break;
+    case 'tawar':
+      L(-4, -20, 18, -20, 18, 2, -2, 21, -21, 1, -4, -20);
+      C(9, -11, 3, true);
+      L(-10, 2, 1, 12);
+      break;
+    case 'raga':
+      C(0, 0, 18);
+      L(-16, -7, 16, -7);
+      L(-16, 7, 16, 7);
+      L(-7, -16, -7, 16);
+      L(7, -16, 7, 16);
+      break;
+    case 'terjun':
+      g.beginPath();
+      g.arc(0, -3, 20, Math.PI, TAU);
+      g.closePath();
+      g.stroke();
+      L(-20, -3, 0, 18, 20, -3);
+      L(0, -3, 0, 18);
+      C(0, 20, 3.5, true);
+      break;
+    case 'perahu':
+      g.beginPath();
+      g.moveTo(16, -16);
+      g.bezierCurveTo(8, -24, 0, -16, 6, -7);
+      g.bezierCurveTo(12, 2, 4, 6, -20, -4);
+      g.bezierCurveTo(-20, 14, -8, 18, 4, 18);
+      g.bezierCurveTo(18, 18, 20, 4, 14, -5);
+      g.stroke();
+      L(16, -16, 23, -13);
+      break;
+    case 'tarik':
+      L(-22, -20, -8, -20, -10, -8, -20, -8, -22, -20);
+      L(4, 6, 20, 6, 18, 20, 6, 20, 4, 6);
+      g.beginPath();
+      g.moveTo(-8, -14);
+      g.quadraticCurveTo(10, -14, 12, 4);
+      g.stroke();
+      break;
+    case 'scoot':
+      C(-14, 15, 5.5);
+      C(15, 15, 5.5);
+      L(-8, 14, 8, 14, 3, -20, -7, -20);
       break;
     case 'bike':
       C(-13, 9, 9);

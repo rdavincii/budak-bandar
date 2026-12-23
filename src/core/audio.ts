@@ -8,6 +8,7 @@ export class Sound {
   private roll!: { g: GainNode; f: BiquadFilterNode };
   private eng!: { g: GainNode; a: OscillatorNode; b: OscillatorNode; f: BiquadFilterNode };
   private amb!: GainNode;
+  private hum!: { g: GainNode; a: OscillatorNode; b: OscillatorNode };
   private next = 0;
   private step = 0;
   music = true;
@@ -59,6 +60,17 @@ export class Sound {
     a.start();
     b.start();
     this.eng = { g, a, b, f };
+    // Electric motor: two soft tones a fifth apart that climb with speed
+    const h = ac.createGain(), m1 = ac.createOscillator(), m2 = ac.createOscillator();
+    m1.type = 'triangle';
+    m2.type = 'sine';
+    h.gain.value = 0;
+    m1.connect(h);
+    m2.connect(h);
+    h.connect(this.fx);
+    m1.start();
+    m2.start();
+    this.hum = { g: h, a: m1, b: m2 };
     this.apply();
     this.next = ac.currentTime + 0.2;
     document.addEventListener('visibilitychange', () => {
@@ -98,7 +110,7 @@ export class Sound {
     s.start(t, Math.random() * 1.5, dur + 0.02);
   }
 
-  play(n: 'step' | 'jump' | 'ollie' | 'land' | 'trick' | 'grind' | 'bail' | 'coin' | 'ui' | 'back' | 'buy' | 'deny' | 'eat' | 'shutter' | 'horn' | 'beep' | 'go' | 'win' | 'check' | 'bump' | 'boost' | 'bell' | 'train', k = 1) {
+  play(n: 'step' | 'jump' | 'ollie' | 'land' | 'trick' | 'grind' | 'bail' | 'coin' | 'ui' | 'back' | 'buy' | 'deny' | 'eat' | 'shutter' | 'horn' | 'beep' | 'go' | 'win' | 'check' | 'bump' | 'boost' | 'bell' | 'train' | 'brush' | 'kick' | 'splash' | 'chute' | 'clap' | 'pour' | 'miss' | 'wow', k = 1) {
     if (!this.ac || !this.sfx) return;
     const v = 0.94 + Math.random() * 0.12;
     switch (n) {
@@ -124,22 +136,51 @@ export class Sound {
       case 'bump': return this.burst(240, 0.16, 0.5, 'lowpass');
       case 'boost': return this.burst(1400, 0.5, 0.25), this.tone(200, 700, 0.4, 0.12, 'sawtooth');
       case 'bell': return this.tone(1900, 1880, 0.3, 0.1), this.tone(2500, 2480, 0.3, 0.07, 'sine', 0.05);
+      case 'brush': return this.burst(520 * v, 0.22, 0.2, 'lowpass'), this.burst(3400, 0.12, 0.05, 'highpass');
+      case 'kick': return this.burst(760 * v, 0.06, 0.55), this.tone(250 * v, 130, 0.09, 0.3 * k, 'triangle');
+      case 'splash': return this.burst(900, 0.35, 0.35, 'lowpass'), this.burst(3000, 0.25, 0.12, 'highpass', 0.04);
+      case 'chute': return this.burst(260, 0.5, 0.8, 'lowpass'), this.burst(1500, 0.2, 0.3, 'bandpass', 0.08);
+      case 'clap': for (let i = 0; i < 16 * k; i++) this.burst(1300 + Math.random() * 900, 0.05, 0.09 + Math.random() * 0.08, 'bandpass', Math.random() * 1.1); return;
+      case 'pour': return this.burst(1900 * v, 0.16, 0.05);
+      case 'miss': return this.tone(150, 110, 0.12, 0.12, 'square');
+      case 'wow': return this.tone(440, 880, 0.22, 0.1, 'triangle'), this.tone(660, 1320, 0.26, 0.08, 'triangle', 0.06);
       case 'train': return this.tone(659, 659, 0.35, 0.12, 'triangle'), this.tone(523, 523, 0.5, 0.12, 'triangle', 0.3);
     }
   }
 
-  /** Continuous sounds: skateboard wheels or tyres, kart engine, city hum. */
-  mix(roll: number, engine: number, rev: number, city: number) {
+  /** One note or drum hit of a live performance, `delay` seconds from now. */
+  note(kind: 'gitar' | 'chord' | 'bass' | 'dum' | 'tak' | 'shake' | 'gong', midi = 60, delay = 0, vol = 1) {
+    if (!this.ac || !this.sfx || this.ac.state !== 'running') return;
+    const f = 440 * 2 ** ((midi - 69) / 12), d = Math.max(0, delay);
+    switch (kind) {
+      // Plucked string: bright attack over a longer round body
+      case 'gitar': return this.tone(f, f, 0.7, 0.2 * vol, 'triangle', d), this.tone(f * 2, f * 2, 0.32, 0.075 * vol, 'sawtooth', d), this.tone(f * 3, f * 3, 0.14, 0.05 * vol, 'sine', d), this.burst(2600, 0.025, 0.1 * vol, 'bandpass', d);
+      case 'chord': return this.tone(f, f, 0.42, 0.05 * vol, 'triangle', d), this.tone(f * 2.002, f * 2.002, 0.2, 0.014 * vol, 'sawtooth', d);
+      case 'bass': return this.tone(f, f, 0.36, 0.3 * vol, 'sine', d), this.tone(f * 2, f * 2, 0.16, 0.06 * vol, 'triangle', d);
+      case 'dum': return this.tone(165, 78, 0.2, 0.42 * vol, 'sine', d), this.burst(420, 0.05, 0.16 * vol, 'lowpass', d);
+      case 'tak': return this.burst(2300, 0.045, 0.26 * vol, 'bandpass', d), this.tone(480, 390, 0.05, 0.1 * vol, 'triangle', d);
+      case 'shake': return this.burst(7200, 0.04, 0.05 * vol, 'highpass', d);
+      case 'gong': return this.tone(98, 96, 1.6, 0.3 * vol, 'sine', d), this.tone(147, 145, 1.1, 0.1 * vol, 'sine', d);
+    }
+  }
+  /** While a performance is on, the city's own music rests. */
+  hush = false;
+
+  /** Continuous sounds: skateboard wheels or tyres, kart engine, city hum, wind, and an electric motor (0 is off, 1 is flat out). */
+  mix(roll: number, engine: number, rev: number, city: number, wind = 0, motor = 0) {
     if (!this.ac) return;
     const t = this.ac.currentTime;
-    this.roll.g.gain.setTargetAtTime(roll * 0.2, t, 0.05);
-    this.roll.f.frequency.setTargetAtTime(420 + roll * 900, t, 0.08);
+    this.roll.g.gain.setTargetAtTime(roll * 0.2 + wind * 0.17, t, 0.05);
+    this.roll.f.frequency.setTargetAtTime(420 + roll * 900 + wind * 1300, t, 0.08);
     this.eng.g.gain.setTargetAtTime(engine * 0.05, t, 0.05);
     this.eng.a.frequency.setTargetAtTime(48 + rev * 120, t, 0.05);
     this.eng.b.frequency.setTargetAtTime(24.3 + rev * 60, t, 0.05);
     this.eng.f.frequency.setTargetAtTime(500 + rev * 1500, t, 0.05);
     this.amb.gain.setTargetAtTime(city * 0.11, t, 0.5);
-    if (this.music) this.sequence();
+    this.hum.g.gain.setTargetAtTime(motor > 0.02 ? 0.012 + motor * 0.03 : 0, t, 0.08);
+    this.hum.a.frequency.setTargetAtTime(130 + motor * 420, t, 0.06);
+    this.hum.b.frequency.setTargetAtTime(196 + motor * 628, t, 0.06);
+    if (this.music && !this.hush) this.sequence();
   }
 
   /** Laid-back city groove: four chords, soft keys, bass and brushed drums. */

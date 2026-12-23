@@ -3,10 +3,12 @@ import { approach, clamp, damp, dampAngle, lerp, TAU, wrap } from '../core/util'
 import type { Collision, Rail } from '../world/collision';
 import type { Traffic } from '../world/traffic';
 import { Humanoid, type Pose } from './humanoid';
-import { boardGeo, makeBike } from './rides';
+import { SCOOT } from './rig';
+import { boardGeo, makeBike, makeScooter } from './rides';
 import { find, type Wear } from './items';
+import { Trail } from './trail';
 
-export type Mode = 'walk' | 'skate' | 'bike';
+export type Mode = 'walk' | 'skate' | 'bike' | 'scoot';
 interface Trick { name: string; pts: number; dur: number; roll: number; yaw: number; pitch: number }
 const TRICKS: Record<string, Trick> = {
   none: { name: 'Kickflip', pts: 200, dur: 0.46, roll: 1, yaw: 0, pitch: 0 },
@@ -15,7 +17,9 @@ const TRICKS: Record<string, Trick> = {
   down: { name: '360 Flip', pts: 450, dur: 0.6, roll: 1, yaw: 1, pitch: 0 },
   up: { name: 'Impossible', pts: 300, dur: 0.54, roll: 0, yaw: 0, pitch: -1 },
 };
-export interface Drive { x: number; y: number; jump: boolean; trick: boolean }
+export interface Drive { x: number; y: number; jump: boolean; trick: boolean; rush?: boolean }
+/** Skate boost: how long a burst lasts, how long the legs need afterwards, and how much faster it goes. */
+export const RUSH = { on: 2.2, rest: 6, k: 1.52 };
 const G = 16;
 const VERT = 0.8; // ramps steeper than this send you back down instead of over
 /** Combo multiplier shown and paid out. */
@@ -35,7 +39,9 @@ export class Player {
   readonly human: Humanoid;
   readonly board: THREE.Mesh;
   private bike: ReturnType<typeof makeBike>;
+  private scooter: ReturnType<typeof makeScooter>;
   readonly group = new THREE.Group();
+  private trail: Trail;
   private tilt = new THREE.Group();
   private visY = 0;
   private slopeV = 0;
@@ -48,10 +54,16 @@ export class Player {
   private grindCd = 0;
   private grindSfx = 0;
   bailT = 0;
+  /** Skate boost: seconds of burst left, then seconds until the next one. */
+  rush = 0;
+  rest = 0;
+  private rushAsk = 0;
   /** Above zero while airing a quarter pipe and for a moment after landing. */
   vert = 0;
   private spin = 0;
   private side = 1;
+  private bars = 0;
+  private lean = 0;
   private sideT = 0;
   private stepD = 0;
   private airT = 0;
@@ -64,7 +76,7 @@ export class Player {
   onTrick: (name: string, combo: { names: string[]; pts: number }) => void = () => {};
   onBank: (score: number, names: string[]) => void = () => {};
   onBail: () => void = () => {};
-  onSfx: (n: 'step' | 'jump' | 'ollie' | 'land' | 'trick' | 'grind' | 'bail' | 'bump', k?: number) => void = () => {};
+  onSfx: (n: 'step' | 'jump' | 'ollie' | 'land' | 'trick' | 'grind' | 'bail' | 'bump' | 'boost', k?: number) => void = () => {};
   onHit: (v: number) => void = () => {};
 
   constructor(scene: THREE.Scene, mat: THREE.Material, wear: Wear, private col: Collision, private traffic: Traffic) {
@@ -72,10 +84,12 @@ export class Player {
     this.board = new THREE.Mesh(this.makeBoard(wear), mat);
     this.board.castShadow = true;
     this.bike = makeBike(mat);
+    this.scooter = makeScooter(mat);
     this.group.add(this.tilt);
-    this.tilt.add(this.human.root, this.board, this.bike.root);
-    this.board.visible = this.bike.root.visible = false;
+    this.tilt.add(this.human.root, this.board, this.bike.root, this.scooter.root);
+    this.board.visible = this.bike.root.visible = this.scooter.root.visible = false;
     scene.add(this.group);
+    this.trail = new Trail(scene);
   }
   private makeBoard(w: Wear) {
     const b = find('board', w.board);
@@ -94,20 +108,38 @@ export class Player {
     this.speed = this.vy = this.slopeV = 0;
     this.grounded = true;
     this.grind = this.trick = this.queued = null;
-    this.bailT = this.vert = this.spin = 0;
+    this.bailT = this.vert = this.spin = this.rush = this.rest = 0;
+    this.trail.clear();
     this.combo = { names: [], pts: 0 };
+  }
+  /** An activity is in charge: stand here, in this pose, for this frame. */
+  stage(x: number, y: number, z: number, heading: number, pose: Pose, dt: number, t: number, o: { speed?: number; steer?: number; k?: number; tilt?: THREE.Quaternion } = {}) {
+    this.pos.set(x, y, z);
+    this.visY = y;
+    this.heading = heading;
+    this.speed = 0;
+    this.emote = null;
+    this.group.visible = true;
+    this.group.position.copy(this.pos);
+    this.group.rotation.y = heading;
+    o.tilt ? this.tilt.quaternion.copy(o.tilt) : this.tilt.quaternion.identity();
+    this.human.root.position.y = 0;
+    this.human.animate(pose, dt, t, o.speed, o.steer, o.k);
   }
   setMode(m: Mode) {
     if (this.mode === m) return;
     this.finishCombo();
     this.mode = m;
     this.grind = this.trick = this.queued = null;
+    this.rush = 0;
+    this.lean = this.human.root.rotation.z = this.human.root.position.x = 0;
     this.board.visible = m === 'skate';
     this.bike.root.visible = m === 'bike';
+    this.scooter.root.visible = m === 'scoot';
     this.human.squash = 0.85;
   }
   get radius() {
-    return this.mode === 'bike' ? 0.5 : R;
+    return this.mode === 'bike' ? 0.5 : this.mode === 'scoot' ? 0.42 : R;
   }
 
   private award(name: string, pts: number) {
@@ -126,7 +158,7 @@ export class Player {
   }
   private bail() {
     this.bailT = 1.15;
-    this.vert = this.spin = 0;
+    this.vert = this.spin = this.rush = 0;
     this.trick = this.queued = null;
     this.grind = null;
     this.combo = { names: [], pts: 0 };
@@ -153,6 +185,7 @@ export class Player {
     if (this.grounded) this.vert = Math.max(0, this.vert - dt);
     this.sideT -= dt;
     this.spin = approach(this.spin, 0, 4.2 * dt);
+    this.rushStep(dt, first && !!inp.rush);
 
     if (this.bailT > 0) {
       this.bailT -= dt;
@@ -171,21 +204,24 @@ export class Player {
       this.steer = 0;
       if (run) this.effort = 1;
     } else {
-      const bike = this.mode === 'bike';
-      const max = (bike ? 12.5 : 10.8) * this.power * (this.tired ? 0.62 : 1);
+      const bike = this.mode === 'bike', ev = this.mode === 'scoot';
+      // A motor does not get tired, and teh tarik does not make it faster.
+      const hot = this.rush > 0, max = ev ? 13.6 : (bike ? 12.5 : 10.8) * this.power * (this.tired ? 0.62 : 1) * (hot ? RUSH.k : 1);
       if (this.grounded) {
-        if (m > 0.1 && !(this.vert > 0 && Math.abs(diff) > 1.2)) {
+        // A burst carries on straight ahead by itself if the thumb is off the stick.
+        if (hot && m <= 0.1) this.speed = Math.max(this.speed, Math.min(max, this.speed + 16 * dt));
+        else if (m > 0.1 && !(this.vert > 0 && Math.abs(diff) > 1.2)) {
           if (Math.abs(diff) < 2.3 || this.speed < 1.2) {
-            const rate = lerp(bike ? 4.4 : 5, bike ? 2.1 : 2.4, clamp(this.speed / 12, 0, 1)) * (this.speed < 1.2 ? 1.8 : 1);
+            const rate = lerp(bike ? 4.4 : 5, bike ? 2.1 : ev ? 2.25 : 2.4, clamp(this.speed / 12, 0, 1)) * (this.speed < 1.2 ? 1.8 : 1);
             this.heading += clamp(diff, -rate * dt, rate * dt);
             this.steer = damp(this.steer, clamp(diff * 1.4, -1, 1), 8, dt);
-            const goal = max * m * (0.55 + 0.45 * Math.max(0, Math.cos(diff)));
+            const goal = max * (hot ? 1 : m) * (0.55 + 0.45 * Math.max(0, Math.cos(diff)));
             if (this.speed < goal) {
-              this.speed = Math.min(goal, this.speed + (bike ? 6 : 6.8) * dt * (1.25 - (0.75 * this.speed) / max));
-              this.effort = 0.4;
+              this.speed = Math.min(goal, this.speed + (bike ? 6 : ev ? 8.5 : hot ? 17 : 6.8) * dt * (1.25 - (0.75 * this.speed) / max));
+              this.effort = ev ? 0 : hot ? 1 : 0.4;
               this.pushT = Math.min(0.9, this.pushT + dt * 2.4);
             } else {
-              this.speed = Math.max(goal, this.speed - 1.4 * dt);
+              this.speed = Math.max(goal, this.speed - (this.rest > RUSH.rest - 1.6 ? 3.6 : 1.4) * dt);
               this.pushT = Math.max(0, this.pushT - dt * 2.4);
             }
           } else {
@@ -193,7 +229,7 @@ export class Player {
             this.pushT = 0;
           }
         } else {
-          this.speed = approach(this.speed, 0, (bike ? 1.6 : 0.8) * dt);
+          this.speed = approach(this.speed, 0, (bike ? 1.6 : ev ? 4 : 0.8) * dt);
           this.steer = damp(this.steer, 0, 6, dt);
           this.pushT = Math.max(0, this.pushT - dt * 3);
         }
@@ -241,8 +277,30 @@ export class Player {
     if (!this.grounded && this.mode === 'skate' && this.speed > 2 && this.vy < 2.4 && this.grindCd <= 0) this.tryGrind();
   }
 
+  /** 1 when the boost is ready, 0 right after it runs out. */
+  get charge() {
+    return this.rush > 0 ? this.rush / RUSH.on : 1 - this.rest / RUSH.rest;
+  }
+  private rushStep(dt: number, ask: boolean) {
+    if (this.rush > 0) {
+      if ((this.rush -= dt) <= 0) this.rush = 0;
+    } else this.rest = Math.max(0, this.rest - dt);
+    this.rushAsk -= dt;
+    if (this.mode !== 'skate') return;
+    // Asked for in the air: it fires on landing.
+    if (ask) this.rushAsk = this.grounded ? 0.12 : 0.9;
+    if (this.rushAsk > 0 && this.rush <= 0 && this.rest <= 0 && this.bailT <= 0 && this.vert <= 0 && (this.grounded || this.grind)) {
+      this.rushAsk = 0;
+      this.rush = RUSH.on;
+      this.rest = RUSH.rest;
+      this.speed = Math.max(this.speed + 2.5, 7);
+      this.human.squash = 0.8;
+      this.onSfx('boost');
+    }
+  }
+
   private leap() {
-    this.vy = (this.mode === 'skate' ? 5.5 : this.mode === 'bike' ? 4.6 : 5.6) + Math.max(0, this.slopeV) * 0.75;
+    this.vy = (this.mode === 'skate' ? 5.5 : this.mode === 'bike' ? 4.6 : this.mode === 'scoot' ? 4.4 : 5.6) + Math.max(0, this.slopeV) * 0.75;
     this.grounded = false;
     this.airT = 1;
     this.human.squash = 1.18;
@@ -440,13 +498,14 @@ export class Player {
     let pose: Pose = 'move', k = 0;
     if (this.bailT > 0.25) pose = 'bail';
     else if (this.mode === 'bike') pose = 'bike';
+    else if (this.mode === 'scoot') pose = 'scoot';
     else if (this.mode === 'skate') {
       pose = this.grind ? 'grind' : this.grounded ? 'skate' : 'crouch';
       k = this.grounded && this.pushT > 0.25 ? Math.min(1, this.pushT * 1.4) : 0;
     } else if (!this.grounded) pose = 'air';
     if (this.emote && this.speed < 0.6 && this.grounded && this.bailT <= 0) pose = this.emote;
-    this.human.animate(pose, dt, t, this.speed, this.steer, k);
-    this.human.root.position.y = this.mode === 'skate' && this.bailT <= 0 ? 0.09 : 0;
+    this.human.animate(pose, dt, t, this.speed, pose === 'scoot' ? this.bars / SCOOT.turn : this.steer, k);
+    this.human.root.position.y = this.bailT > 0 ? 0 : this.mode === 'skate' ? 0.09 : this.mode === 'scoot' ? SCOOT.deck : 0;
 
     if (this.mode === 'skate') {
       const T = this.trick, b = this.board;
@@ -456,6 +515,18 @@ export class Player {
       b.position.x = damp(b.position.x, this.bailT > 0.2 ? 0.9 : 0, 6, dt);
       if (T) this.human.root.position.y += Math.sin(u * Math.PI) * 0.22;
     } else if (this.mode === 'bike') for (const w of this.bike.wheels) w.rotation.x += (this.speed / 0.33) * dt;
+    else if (this.mode === 'scoot') {
+      const k = this.scooter;
+      for (const w of k.wheels) w.rotation.x += (this.speed / 0.112) * dt;
+      this.bars = damp(this.bars, this.steer * SCOOT.turn * (1 - 0.45 * clamp(this.speed / 13, 0, 1)), 10, dt);
+      k.turn(this.bars);
+      // Lean the whole thing into the corner, rider and all.
+      this.lean = damp(this.lean, this.bailT > 0.2 ? 1.35 : -this.steer * 0.2 * clamp(this.speed / 7, 0, 1), 9, dt);
+      k.root.rotation.z = this.lean;
+      k.root.position.x = damp(k.root.position.x, this.bailT > 0.2 ? -0.7 : 0, 6, dt);
+      this.human.root.rotation.z = this.bailT > 0 ? 0 : this.lean;
+      if (this.bailT <= 0) this.human.root.position.x = -Math.sin(this.lean) * SCOOT.deck;
+    }
 
     if (this.mode === 'walk' && this.grounded && this.speed > 1) {
       this.stepD += this.speed * dt;
@@ -464,6 +535,7 @@ export class Player {
         this.onSfx('step', this.speed > 5 ? 1.5 : 1);
       }
     }
+    this.trail.step(dt, p.x, this.visY, p.z, this.heading, this.mode === 'skate' ? Math.min(1, this.rush * 2.5) : 0);
     void inp;
   }
 }
