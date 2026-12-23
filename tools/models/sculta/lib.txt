@@ -1,0 +1,4 @@
+def sp(c, e) = pow(abs(c), e) * c / max(abs(c), 0.000001)
+def rr(l, w, cx=0, e=0.42) = [(cx + l * sp(cos(2 * pi * i / 32), e), w * sp(sin(2 * pi * i / 32), e)) for i in range(32)]
+def tyre(r, w) = revolve([(0.001,-w*0.12),(r*0.62,-w*0.12),(r*0.66,-w*0.5),(r*0.95,-w*0.48),(r,-w*0.3),(r,w*0.3),(r*0.95,w*0.48),(r*0.66,w*0.5),(r*0.62,w*0.12),(0.001,w*0.12)], segs=20) | rot(90,0,0)
+def rim(r, w) = ([revolve([(r*0.58,-w*0.44),(r*0.67,-w*0.51),(r*0.67,w*0.51),(r*0.58,w*0.44)], segs=20) | rot(90,0,0), cyl(r*0.17, w*0.82, segs=8, axis=y)] + [box(r*0.52, w*0.72, r*0.15, at=(r*0.34,0,0)) | rot(0,i*72,0) for i in range(5)]) | flat()

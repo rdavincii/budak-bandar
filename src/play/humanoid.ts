@@ -1,0 +1,104 @@
+import * as THREE from 'three';
+import { damp, TAU } from '../core/util';
+import { assemble, cloth, figureMat, parts, type Palette, type Print } from './figure';
+import { find, type Wear } from './items';
+import { BONES, poseRig, REST, solve, stride, type Pose, type Rig } from './rig';
+export type { Pose };
+
+const shade = (c: number, k: number) => {
+  const q = new THREE.Color(c);
+  k < 1 ? q.multiplyScalar(k) : q.lerp(new THREE.Color(0xffffff), k - 1);
+  return q.getHex();
+};
+const SHOE = 0xe2383f;
+
+/** The boy, or a kart rival when `rival` is set: one smooth skinned mesh, rebuilt when he changes clothes. */
+export class Humanoid {
+  readonly root = new THREE.Group();
+  /** Pivot for tricks and tumbles. */
+  readonly body = new THREE.Group();
+  private mesh: THREE.Mesh;
+  private bones = Array.from({ length: BONES * 3 }, () => new THREE.Vector4());
+  private flat = new Float32Array(BONES * 12);
+  private look: ReturnType<typeof figureMat>;
+  private r: Rig = { ...REST };
+  private phase = 0;
+  private blink = 2;
+  squash = 1;
+
+  constructor(wear: Wear, private skin = 0xc68a5c, private rival = false) {
+    this.look = figureMat(this.bones, skin);
+    this.mesh = new THREE.Mesh(new THREE.BufferGeometry(), this.look.m);
+    this.mesh.customDepthMaterial = this.look.depth;
+    this.mesh.castShadow = this.mesh.receiveShadow = true;
+    this.mesh.frustumCulled = false;
+    this.root.add(this.body);
+    this.body.add(this.mesh);
+    this.dress(wear);
+    this.pose(0);
+  }
+
+  dress(w: Wear) {
+    const top = find('top', w.top), hat = find('head', w.head), low = find('low', w.low), skin = { col: this.skin, rough: 0.62 }, U = this.look.U;
+    U.uCloth.value?.dispose();
+    U.uCloth.value = null;
+    U.uPrint.value.set(0, 0, 0, 0);
+    this.mesh.geometry.dispose();
+    if (this.rival) {
+      this.mesh.geometry = assemble(parts('npc/racer/0'), { skin, top: top.main, low: low.col, shoe: 0xf1f1ee, hat: { col: hat.col, rough: 0.25 }, hatalt: { col: top.main, rough: 0.3 }, visor: { col: 0x10161d, rough: 0.08 } });
+      return;
+    }
+    const style = top.style, legs = low.style;
+    const pal: Palette = {
+      skin, hair: { col: 0x1b1412, rough: 0.5 }, shoe: { col: SHOE, rough: 0.55 }, sole: { col: 0xf7f5ef, rough: 0.7 }, sock: legs === 'long' ? undefined : 0xf4f6f7,
+      top: top.main, topalt: top.alt, topdark: shade(top.main, 0.7), under: 0xf4f1ea, samping: 0x7c1424, low: low.col,
+      bag: { col: 0x23517e, rough: 0.75 }, bagalt: { col: 0xe2383f, rough: 0.75 },
+      hat: { col: hat.col, rough: hat.style === 'helmet' ? 0.25 : hat.style === 'headphones' ? 0.35 : 0.9 }, hatdark: { col: shade(hat.col, 0.55), rough: 0.8 }, hatalt: { col: hat.style === 'helmet' ? 0xe2383f : 0xf6f4ee, rough: 0.6 },
+    };
+    if (style === 'hoodie') pal.topalt = top.alt;
+    const list = [...parts('head'), ...parts('skin/hands'), ...parts('skin/neck'), ...parts('shoe')];
+    if (style !== 'hoodie' && style !== 'melayu') list.push(...parts('skin/arms'));
+    if (legs !== 'long') list.push(...parts('skin/legs'));
+    if (style !== 'melayu') list.push(...parts(style === 'hoodie' || style === 'vest' ? 'bagwide' : 'bag'));
+    list.push(...parts(hat.style === 'none' || hat.style === 'headphones' ? 'hair/boy' : 'hair/under'));
+    if (hat.style !== 'none') list.push(...parts('hat/' + hat.style));
+    const cut = style === 'stripes' ? 'jersey' : style === 'batik' || top.id === 'sekolah' ? 'shirt' : style === 'plain' ? 'tee' : style;
+    list.push(...parts('top/' + cut));
+    list.push(...parts(legs === 'long' ? (low.id === 'cargo' ? 'low/cargo' : 'low/long') : 'low/' + legs));
+    if (cut === 'shirt') pal.topalt = style === 'batik' ? shade(top.main, 0.75) : 0xe9edf2;
+    if (cut === 'tee') pal.topalt = shade(top.main, 0.88);
+
+    // One cloth print at a time: the top wins, a plain top lets the sarong show its checks
+    const print: Print = style === 'stripes' ? 'stripes' : style === 'batik' ? 'batik' : style === 'melayu' ? 'songket' : legs === 'sarong' ? 'pelikat' : cut === 'tee' ? 'logo' : 'none';
+    const only = print === 'songket' ? 'samping' : print === 'pelikat' ? 'low' : 'top';
+    this.mesh.geometry = assemble(list.map((p) => (p.print && p.slot !== only ? { ...p, print: false } : p)), pal);
+    if (print !== 'none') {
+      U.uCloth.value = print === 'pelikat' ? cloth(print, low.col, 0xffffff) : cloth(print, top.main, print === 'logo' ? 0x1b2a3a : top.alt);
+      print === 'logo' ? U.uPrint.value.set(4.6, 1, 0, 1.215) : U.uPrint.value.set(print === 'batik' ? 2.7 : print === 'songket' ? 5 : 3.2, 0, 0, 0);
+    }
+  }
+
+  /** `speed` is ground speed, `steer` -1..1, `k` a pose-specific amount. */
+  animate(pose: Pose, dt: number, t: number, speed = 0, steer = 0, k = 0) {
+    this.phase = (this.phase + dt * stride(pose, speed)) % TAU;
+    const { g, lam } = poseRig(pose, t, this.phase, speed, steer, k), r = this.r;
+    for (const key in g) r[key as keyof Rig] = damp(r[key as keyof Rig], g[key as keyof Rig], lam, dt);
+    this.squash = damp(this.squash, 1, 12, dt);
+    this.body.scale.set(1 / Math.sqrt(this.squash), this.squash, 1 / Math.sqrt(this.squash));
+    this.body.rotation.set(r.pitch, r.yaw, r.roll, 'YXZ');
+    this.blink -= dt;
+    if (this.blink < -0.13) this.blink = 1.5 + Math.random() * 3.5;
+    this.look.U.uBlink.value = this.blink < 0 || pose === 'bail' ? 1 : 0;
+    this.pose(pose === 'bike' ? -0.2 : pose === 'kart' ? -0.15 : 0);
+  }
+  private pose(hipZ: number) {
+    solve(this.r, this.flat, 0, hipZ);
+    this.bones.forEach((b, i) => b.fromArray(this.flat, i * 4));
+  }
+  /** Snap straight to a pose, e.g. for menus and spawns. */
+  snap(pose: Pose) {
+    for (let i = 0; i < 20; i++) this.animate(pose, 0.1, 0);
+    this.blink = 2;
+    this.look.U.uBlink.value = 0;
+  }
+}

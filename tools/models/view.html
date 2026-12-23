@@ -1,0 +1,20 @@
+<!doctype html><meta charset=utf8><title>Models</title><style>body{margin:0;background:#8fb7cf;overflow:hidden}canvas{display:block}</style><canvas id=c></canvas>
+<script type=module>
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { loadModels } from '/src/world/models.ts';
+import { Humanoid } from '/src/play/humanoid.ts';
+const r = new THREE.WebGLRenderer({ canvas: c, antialias: true, preserveDrawingBuffer: true }); r.toneMapping = THREE.NeutralToneMapping; r.shadowMap.enabled = true;
+const s = new THREE.Scene(); s.background = new THREE.Color(0x9cc4dc);
+s.environment = new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment(), 0.04).texture; s.environmentIntensity = 0.4;
+s.add(new THREE.HemisphereLight(0xdfeeff, 0xc0ae92, 1.1));
+const sun = new THREE.DirectionalLight(0xfff0d2, 2.6); sun.position.set(2.5, 5, 4); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4 }); sun.shadow.normalBias = .02; s.add(sun);
+const fl = new THREE.Mesh(new THREE.CircleGeometry(8, 48).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0xb9b2a4 })); fl.receiveShadow = true; s.add(fl);
+const cam = new THREE.PerspectiveCamera(30, 1, .05, 100);
+await loadModels('/public/models/people.bin?' + Date.now());
+window.V = { THREE, s, cam, r, Humanoid, group: new THREE.Group(), clear() { V.group.clear(); }, shot(w, h, eye, at) { r.setPixelRatio(1); r.setSize(w, h); cam.aspect = w / h; cam.updateProjectionMatrix(); cam.position.set(...eye); cam.lookAt(...at); r.render(s, cam); return r.info.render.triangles; } };
+s.add(V.group);
+V.base = { top: 'tee', head: 'none', low: 'jeans', board: 'maple', kart: 'red' };
+V.boy = (wear, x, ry = 0, pose = 'move', o = {}) => { const h = new Humanoid({ ...V.base, ...wear }, o.skin, o.rival); h.snap(pose); if (o.speed) for (let i = 0; i < o.n ?? 20; i++) h.animate(pose, .05, i * .05, o.speed, 0, o.k ?? 0); h.root.position.x = x; h.root.rotation.y = ry; V.group.add(h.root); return h; };
+V.ready = true;
+</script>

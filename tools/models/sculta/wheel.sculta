@@ -1,0 +1,2 @@
+tyre = torus(0.322, 0.021, segs=36, rings=8) | rot(90,0,0) | smooth(60) | mat("tyre", color=(0.018,0.019,0.021), roughness=0.9)
+rim = ([torus(0.298, 0.011, segs=36, rings=6) | rot(90,0,0), cyl(0.024,0.1,segs=10,axis=y)] + [cyl(0.0035, 0.59, segs=4, axis=x) | rot(0,i*22.5,0) for i in range(8)]) | smooth(60) | mat("rim", color=(0.6,0.63,0.66), roughness=0.3)

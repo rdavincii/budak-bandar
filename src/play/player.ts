@@ -1,0 +1,469 @@
+import * as THREE from 'three';
+import { approach, clamp, damp, dampAngle, lerp, TAU, wrap } from '../core/util';
+import type { Collision, Rail } from '../world/collision';
+import type { Traffic } from '../world/traffic';
+import { Humanoid, type Pose } from './humanoid';
+import { boardGeo, makeBike } from './rides';
+import { find, type Wear } from './items';
+
+export type Mode = 'walk' | 'skate' | 'bike';
+interface Trick { name: string; pts: number; dur: number; roll: number; yaw: number; pitch: number }
+const TRICKS: Record<string, Trick> = {
+  none: { name: 'Kickflip', pts: 200, dur: 0.46, roll: 1, yaw: 0, pitch: 0 },
+  right: { name: 'Heelflip', pts: 220, dur: 0.46, roll: -1, yaw: 0, pitch: 0 },
+  left: { name: 'Pop Shove-it', pts: 150, dur: 0.4, roll: 0, yaw: 0.5, pitch: 0 },
+  down: { name: '360 Flip', pts: 450, dur: 0.6, roll: 1, yaw: 1, pitch: 0 },
+  up: { name: 'Impossible', pts: 300, dur: 0.54, roll: 0, yaw: 0, pitch: -1 },
+};
+export interface Drive { x: number; y: number; jump: boolean; trick: boolean }
+const G = 16;
+const VERT = 0.8; // ramps steeper than this send you back down instead of over
+/** Combo multiplier shown and paid out. */
+export const multiplier = (names: string[]) => Math.min(8, names.length);
+const R = 0.38;
+
+export class Player {
+  readonly pos = new THREE.Vector3();
+  heading = 0;
+  speed = 0;
+  vy = 0;
+  grounded = true;
+  mode: Mode = 'walk';
+  /** Set by the game: food boosts and tiredness. */
+  power = 1;
+  tired = false;
+  readonly human: Humanoid;
+  readonly board: THREE.Mesh;
+  private bike: ReturnType<typeof makeBike>;
+  readonly group = new THREE.Group();
+  private tilt = new THREE.Group();
+  private visY = 0;
+  private slopeV = 0;
+  private steer = 0;
+  private pushT = 0;
+  private trick: Trick | null = null;
+  private trickT = 0;
+  private queued: Trick | null = null;
+  grind: { r: Rail; t: number; dir: number; len: number } | null = null;
+  private grindCd = 0;
+  private grindSfx = 0;
+  bailT = 0;
+  /** Above zero while airing a quarter pipe and for a moment after landing. */
+  vert = 0;
+  private spin = 0;
+  private side = 1;
+  private sideT = 0;
+  private stepD = 0;
+  private airT = 0;
+  combo: { names: string[]; pts: number } = { names: [], pts: 0 };
+  private comboT = 0;
+  /** Extra pose shown while standing still (eating, posing, cheering). */
+  emote: Pose | null = null;
+  effort = 0;
+
+  onTrick: (name: string, combo: { names: string[]; pts: number }) => void = () => {};
+  onBank: (score: number, names: string[]) => void = () => {};
+  onBail: () => void = () => {};
+  onSfx: (n: 'step' | 'jump' | 'ollie' | 'land' | 'trick' | 'grind' | 'bail' | 'bump', k?: number) => void = () => {};
+  onHit: (v: number) => void = () => {};
+
+  constructor(scene: THREE.Scene, mat: THREE.Material, wear: Wear, private col: Collision, private traffic: Traffic) {
+    this.human = new Humanoid(wear);
+    this.board = new THREE.Mesh(this.makeBoard(wear), mat);
+    this.board.castShadow = true;
+    this.bike = makeBike(mat);
+    this.group.add(this.tilt);
+    this.tilt.add(this.human.root, this.board, this.bike.root);
+    this.board.visible = this.bike.root.visible = false;
+    scene.add(this.group);
+  }
+  private makeBoard(w: Wear) {
+    const b = find('board', w.board);
+    return boardGeo(b.col, b.alt);
+  }
+  dress(w: Wear) {
+    this.human.dress(w);
+    this.board.geometry.dispose();
+    this.board.geometry = this.makeBoard(w);
+  }
+  place(x: number, z: number, heading: number, y?: number) {
+    const g = y ?? this.col.ground(x, z, 0.3, 0.5);
+    this.pos.set(x, g, z);
+    this.visY = g;
+    this.heading = heading;
+    this.speed = this.vy = this.slopeV = 0;
+    this.grounded = true;
+    this.grind = this.trick = this.queued = null;
+    this.bailT = this.vert = this.spin = 0;
+    this.combo = { names: [], pts: 0 };
+  }
+  setMode(m: Mode) {
+    if (this.mode === m) return;
+    this.finishCombo();
+    this.mode = m;
+    this.grind = this.trick = this.queued = null;
+    this.board.visible = m === 'skate';
+    this.bike.root.visible = m === 'bike';
+    this.human.squash = 0.85;
+  }
+  get radius() {
+    return this.mode === 'bike' ? 0.5 : R;
+  }
+
+  private award(name: string, pts: number) {
+    // Repeating the same trick in one combo is worth half as much each time.
+    pts *= 0.5 ** this.combo.names.filter((n) => n === name).length;
+    this.combo.names.push(name);
+    this.combo.pts += pts;
+    this.comboT = 1.3;
+    this.onTrick(name, this.combo);
+  }
+  finishCombo() {
+    if (!this.combo.names.length) return;
+    const c = this.combo;
+    this.combo = { names: [], pts: 0 };
+    this.onBank(Math.round(c.pts * multiplier(c.names)), c.names);
+  }
+  private bail() {
+    this.bailT = 1.15;
+    this.vert = this.spin = 0;
+    this.trick = this.queued = null;
+    this.grind = null;
+    this.combo = { names: [], pts: 0 };
+    this.onSfx('bail');
+    this.onBail();
+  }
+
+  update(dt: number, inp: Drive, camYaw: number, t: number) {
+    // Small fixed-ish substeps keep ramps and thin walls reliable on slow phones.
+    const n = Math.max(1, Math.ceil(dt / 0.017));
+    for (let i = 0; i < n; i++) this.step(dt / n, inp, camYaw, i === 0);
+    this.draw(dt, t, inp);
+  }
+
+  private step(dt: number, inp: Drive, camYaw: number, first: boolean) {
+    const m = Math.min(1, Math.hypot(inp.x, inp.y));
+    const sn = Math.sin(camYaw), cs = Math.cos(camYaw);
+    // Screen right is (-cos, sin) for a camera looking along (sin, cos).
+    const wx = sn * inp.y - cs * inp.x, wz = cs * inp.y + sn * inp.x;
+    const want = m > 0.05 ? Math.atan2(wx, wz) : this.heading;
+    const jump = first && inp.jump, trick = first && inp.trick;
+    this.grindCd -= dt;
+    this.effort = 0;
+    if (this.grounded) this.vert = Math.max(0, this.vert - dt);
+    this.sideT -= dt;
+    this.spin = approach(this.spin, 0, 4.2 * dt);
+
+    if (this.bailT > 0) {
+      this.bailT -= dt;
+      this.speed = approach(this.speed, 0, 9 * dt);
+      this.slide(dt);
+      return;
+    }
+    if (this.grind) return this.stepGrind(dt, jump);
+
+    const diff = wrap(want - this.heading);
+    if (this.mode === 'walk') {
+      const run = m > 0.8 && !this.tired;
+      const top = (m > 0.05 ? (run ? 7.4 : lerp(1.6, 4.2, Math.min(1, m / 0.8))) : 0) * (run ? this.power : 1);
+      this.speed = this.grounded ? approach(this.speed, top, (top > this.speed ? 22 : 30) * dt) : approach(this.speed, Math.max(top * 0.9, this.speed * 0.6), 6 * dt);
+      if (m > 0.05) this.heading = dampAngle(this.heading, want, this.grounded ? 13 : 4, dt);
+      this.steer = 0;
+      if (run) this.effort = 1;
+    } else {
+      const bike = this.mode === 'bike';
+      const max = (bike ? 12.5 : 10.8) * this.power * (this.tired ? 0.62 : 1);
+      if (this.grounded) {
+        if (m > 0.1 && !(this.vert > 0 && Math.abs(diff) > 1.2)) {
+          if (Math.abs(diff) < 2.3 || this.speed < 1.2) {
+            const rate = lerp(bike ? 4.4 : 5, bike ? 2.1 : 2.4, clamp(this.speed / 12, 0, 1)) * (this.speed < 1.2 ? 1.8 : 1);
+            this.heading += clamp(diff, -rate * dt, rate * dt);
+            this.steer = damp(this.steer, clamp(diff * 1.4, -1, 1), 8, dt);
+            const goal = max * m * (0.55 + 0.45 * Math.max(0, Math.cos(diff)));
+            if (this.speed < goal) {
+              this.speed = Math.min(goal, this.speed + (bike ? 6 : 6.8) * dt * (1.25 - (0.75 * this.speed) / max));
+              this.effort = 0.4;
+              this.pushT = Math.min(0.9, this.pushT + dt * 2.4);
+            } else {
+              this.speed = Math.max(goal, this.speed - 1.4 * dt);
+              this.pushT = Math.max(0, this.pushT - dt * 2.4);
+            }
+          } else {
+            this.speed = approach(this.speed, 0, 15 * dt);
+            this.pushT = 0;
+          }
+        } else {
+          this.speed = approach(this.speed, 0, (bike ? 1.6 : 0.8) * dt);
+          this.steer = damp(this.steer, 0, 6, dt);
+          this.pushT = Math.max(0, this.pushT - dt * 3);
+        }
+        // Gravity along slopes: hills are fast, quarter pipes slow you and send you back.
+        const fx = Math.sin(this.heading), fz = Math.cos(this.heading), y = this.pos.y;
+        const s = (this.col.rampH(this.pos.x + fx * 0.3, this.pos.z + fz * 0.3, y) - this.col.rampH(this.pos.x - fx * 0.3, this.pos.z - fz * 0.3, y)) / 0.6;
+        if (Math.abs(s) > 0.02 && Math.abs(s) < 3) {
+          this.speed -= ((9.8 * s) / Math.sqrt(1 + s * s)) * dt;
+          if (this.speed < 0.1 && s > 0.12) {
+            this.heading = wrap(this.heading + Math.PI);
+            this.speed = 0.4;
+          }
+        }
+        this.speed = clamp(this.speed, 0, 19);
+      } else if (m > 0.1 && !this.trick && this.vert <= 0) this.heading += clamp(diff, -1.6 * dt, 1.6 * dt);
+    }
+
+    if (jump && (this.grounded || this.airT < 0.1)) this.leap();
+    if (trick && this.mode === 'skate') {
+      const k = m < 0.35 ? 'none' : Math.abs(inp.x) > Math.abs(inp.y) ? (inp.x > 0 ? 'right' : 'left') : inp.y > 0 ? 'up' : 'down';
+      // Pushing forward is the resting thumb position, so "up" still means a kickflip at speed.
+      const T = TRICKS[k === 'up' && this.speed > 4 && Math.abs(inp.x) < 0.25 && inp.y > 0.8 ? 'none' : k];
+      if (this.grounded) {
+        this.leap();
+        this.queued = T;
+      } else this.queued = T;
+    }
+    if (!this.grounded && this.queued && !this.trick && this.vy > -5) {
+      this.trick = this.queued;
+      this.queued = null;
+      this.trickT = 0;
+      this.onSfx('trick');
+    }
+    if (this.trick) {
+      this.trickT += dt / this.trick.dur;
+      if (this.trickT >= 1) {
+        const d = this.trick;
+        this.trick = null;
+        this.award(d.name, d.pts);
+      }
+    }
+    if (this.grounded && this.combo.names.length && (this.comboT -= dt) <= 0) this.finishCombo();
+
+    this.slide(dt);
+    if (!this.grounded && this.mode === 'skate' && this.speed > 2 && this.vy < 2.4 && this.grindCd <= 0) this.tryGrind();
+  }
+
+  private leap() {
+    this.vy = (this.mode === 'skate' ? 5.5 : this.mode === 'bike' ? 4.6 : 5.6) + Math.max(0, this.slopeV) * 0.75;
+    this.grounded = false;
+    this.airT = 1;
+    this.human.squash = 1.18;
+    this.onSfx(this.mode === 'skate' ? 'ollie' : 'jump');
+  }
+
+  /** Move, collide, then settle on the ground or fly. */
+  private slide(dt: number) {
+    const p = this.pos, stepUp = this.mode === 'walk' ? 0.5 : 0.42;
+    let left = this.speed * dt;
+    while (left > 1e-5) {
+      const d = Math.min(left, 0.16);
+      left -= d;
+      const dx = Math.sin(this.heading) * d, dz = Math.cos(this.heading) * d;
+      const ok = (x: number, z: number) => this.col.raw(x, z) <= p.y + stepUp || this.col.ground(x, z, p.y, stepUp) >= this.col.raw(x, z);
+      if (ok(p.x + dx, p.z + dz)) {
+        p.x += dx;
+        p.z += dz;
+      } else if (ok(p.x + dx, p.z)) p.x += dx;
+      else if (ok(p.x, p.z + dz)) p.z += dz;
+      else {
+        this.speed *= 0.5;
+        break;
+      }
+      if (this.col.resolve(p, p.y, this.radius, 0.3)) this.scrape(this.col.nx, this.col.nz);
+      if (this.grounded) {
+        const g = this.col.ground(p.x, p.z, p.y, stepUp);
+        if (g > p.y - 0.3) p.y = Math.max(g, p.y - 0.3);
+      }
+    }
+    const c = this.traffic.collide(p, p.y, this.radius);
+    if (c) {
+      if (c.hit > 2) {
+        this.heading = Math.atan2(c.nx, c.nz);
+        this.speed = Math.min(8, c.hit * 0.8);
+        this.onHit(c.hit);
+        this.bail();
+      } else this.scrape(c.nx, c.nz);
+      this.col.resolve(p, p.y, this.radius, 0.3);
+    }
+
+    const g = this.col.ground(p.x, p.z, p.y + 0.02, this.grounded ? stepUp : 0.12);
+    if (this.grounded) {
+      const fx = Math.sin(this.heading), fz = Math.cos(this.heading);
+      const ahead = this.col.rampH(p.x, p.z, p.y), back = this.col.rampH(p.x - fx * 0.3, p.z - fz * 0.3, p.y);
+      const v = back > 0 && ahead > 0 ? clamp(((ahead - back) / 0.3) * this.speed, -14, 11) : 0;
+      const wheels = this.mode !== 'walk';
+      // Leave the ground when the surface falls away faster than gravity would take us.
+      const fall = p.y - g;
+      if (fall > 0.28 || (wheels && this.slopeV > 1.2 && this.slopeV - v > 1.6 && fall > -0.02)) {
+        this.grounded = false;
+        this.vy = wheels ? Math.max(0, this.slopeV) : 0;
+        this.airT = 0;
+        if (wheels && this.vy > 2.5) this.airOut();
+      } else {
+        p.y = g;
+        this.vy = 0;
+      }
+      this.slopeV = v > this.slopeV ? v : damp(this.slopeV, v, 30, dt);
+    }
+    if (!this.grounded) {
+      this.airT += dt;
+      this.vy -= G * dt;
+      p.y += this.vy * dt;
+      const f = this.col.ground(p.x, p.z, Math.max(p.y, p.y - this.vy * dt), 0.12);
+      if (p.y <= f && this.vy <= 0) {
+        const hard = -this.vy;
+        p.y = f;
+        this.grounded = true;
+        this.slopeV = 0;
+        this.vy = 0;
+        this.human.squash = clamp(1 - hard * 0.045, 0.62, 1);
+        this.onSfx('land', clamp(hard / 8, 0.3, 1));
+        if (this.trick && this.trickT < 0.72) this.bail();
+        else if (this.trick) {
+          this.award(this.trick.name, this.trick.pts);
+          this.trick = null;
+        }
+        this.queued = null;
+        this.comboT = 0.75;
+      }
+    }
+  }
+
+  /** Off the lip of a quarter pipe: go up, turn, and come back down the same ramp. */
+  private airOut() {
+    const p = this.pos, fx = Math.sin(this.heading), fz = Math.cos(this.heading), e = 0.2;
+    const bx = p.x - fx * 0.6, bz = p.z - fz * 0.6, h = (x: number, z: number) => this.col.rampH(x, z, p.y + 0.5);
+    let gx = (h(bx + e, bz) - h(bx - e, bz)) / (2 * e), gz = (h(bx, bz + e) - h(bx, bz - e)) / (2 * e);
+    const steep = Math.hypot(gx, gz);
+    if (steep < VERT) return;
+    gx /= steep;
+    gz /= steep;
+    const up = (fx * gx + fz * gz) * this.speed;
+    if (up < 1.5) return;
+    const vx = (fx * this.speed - gx * up) * 0.85 - gx * 2.3, vz = (fz * this.speed - gz * up) * 0.85 - gz * 2.3;
+    const to = Math.atan2(vx, vz);
+    this.vy = clamp(up * 0.66, 3, 8);
+    this.spin = wrap(this.heading - to);
+    this.heading = to;
+    this.speed = Math.hypot(vx, vz);
+    this.vert = 0.6;
+    this.award(this.vy > 6 ? 'Big Air' : 'Air', 80 + this.vy * 25);
+  }
+
+  private scrape(nx: number, nz: number) {
+    const fx = Math.sin(this.heading), fz = Math.cos(this.heading), into = -(fx * nx + fz * nz);
+    if (into <= 0) return;
+    const hit = into * this.speed;
+    if (hit > 7.5 && this.mode !== 'walk' && this.grounded) {
+      this.heading = Math.atan2(nx, nz);
+      this.speed = 2.5;
+      this.bail();
+      return;
+    }
+    if (this.mode === 'walk') {
+      this.speed *= 1 - into * 0.25;
+      // Step around poles and pillars instead of leaning on them.
+      if (into > 0.8 && this.col.slim) {
+        // Commit to one side, or steering straight back would undo each sidestep.
+        if (this.sideT <= 0) this.side = fz * nx - fx * nz >= 0 ? 1 : -1;
+        this.sideT = 0.4;
+        this.pos.x -= nz * this.side * 0.035;
+        this.pos.z += nx * this.side * 0.035;
+        this.speed = Math.max(this.speed, 2.5);
+      }
+      return;
+    }
+    const tx = fx + nx * into, tz = fz + nz * into, l = Math.hypot(tx, tz);
+    if (l > 0.15) this.heading = Math.atan2(tx, tz);
+    this.speed *= Math.max(0.2, l);
+    if (hit > 3) this.onSfx('bump');
+  }
+
+  private tryGrind() {
+    const p = this.pos;
+    for (const r of this.col.rails) {
+      if (Math.abs(r.ax - p.x) > 60 || Math.abs(r.az - p.z) > 60) continue;
+      const dx = r.bx - r.ax, dz = r.bz - r.az, l2 = dx * dx + dz * dz, len = Math.sqrt(l2);
+      const u = ((p.x - r.ax) * dx + (p.z - r.az) * dz) / l2;
+      if (u < 0.01 || u > 0.99) continue;
+      const qx = r.ax + dx * u, qz = r.az + dz * u, qy = r.ay + (r.by - r.ay) * u;
+      if (Math.hypot(p.x - qx, p.z - qz) > 0.62 || p.y < qy - 0.22 || p.y > qy + 0.5) continue;
+      const dot = (Math.sin(this.heading) * dx + Math.cos(this.heading) * dz) / len;
+      if (Math.abs(dot) < 0.35) continue;
+      this.grind = { r, t: u, dir: Math.sign(dot), len };
+      this.speed = Math.max(4.5, this.speed);
+      if (this.trick && this.trickT > 0.5) this.award(this.trick.name, this.trick.pts);
+      this.trick = this.queued = null;
+      this.award(Math.abs(dot) > 0.86 ? '50-50 Grind' : 'Boardslide', 180);
+      this.onSfx('land', 0.6);
+      return;
+    }
+  }
+  private stepGrind(dt: number, jump: boolean) {
+    const g = this.grind!, r = g.r;
+    g.t += (this.speed * dt * g.dir) / g.len;
+    const u = clamp(g.t, 0, 1);
+    this.pos.set(r.ax + (r.bx - r.ax) * u, r.ay + (r.by - r.ay) * u, r.az + (r.bz - r.az) * u);
+    this.heading = dampAngle(this.heading, Math.atan2((r.bx - r.ax) * g.dir, (r.bz - r.az) * g.dir), 20, dt);
+    this.combo.pts += 260 * dt;
+    this.speed = Math.max(4, this.speed - 0.8 * dt);
+    if ((this.grindSfx -= dt) <= 0) {
+      this.grindSfx = 0.08;
+      this.onSfx('grind');
+    }
+    if (jump || g.t <= 0 || g.t >= 1) {
+      this.grind = null;
+      this.grindCd = 0.3;
+      this.grounded = false;
+      this.airT = 1;
+      this.slopeV = 0;
+      this.vy = jump ? 5.2 : 1.8;
+      if (jump) this.onSfx('ollie');
+    }
+  }
+
+  private normal = new THREE.Vector3();
+  private q = new THREE.Quaternion();
+  private up = new THREE.Vector3(0, 1, 0);
+  private draw(dt: number, t: number, inp: Drive) {
+    const p = this.pos, wheels = this.mode !== 'walk';
+    this.visY = this.grounded && Math.abs(this.visY - p.y) < 0.6 ? damp(this.visY, p.y, 28, dt) : p.y;
+    this.group.position.set(p.x, this.visY, p.z);
+    this.group.rotation.y = this.heading + this.spin;
+    // Lean the board or bike onto the slope
+    if (wheels && this.grounded && !this.grind) {
+      const e = 0.32, f = Math.sin(this.heading), c = Math.cos(this.heading), h = (x: number, z: number) => this.col.ground(p.x + x, p.z + z, p.y, 0.55);
+      const pitch = Math.atan2(h(-f * e, -c * e) - h(f * e, c * e), 2 * e), roll = Math.atan2(h(c * e, -f * e) - h(-c * e, f * e), 2 * e);
+      this.normal.set(clamp(-roll, -1, 1), 1, clamp(pitch, -1.2, 1.2)).normalize();
+    } else this.normal.set(0, 1, this.grounded ? 0 : clamp(this.vy * 0.03, -0.18, 0.25)).normalize();
+    this.q.setFromUnitVectors(this.up, this.normal);
+    this.tilt.quaternion.slerp(this.q, 1 - Math.exp(-14 * dt));
+
+    let pose: Pose = 'move', k = 0;
+    if (this.bailT > 0.25) pose = 'bail';
+    else if (this.mode === 'bike') pose = 'bike';
+    else if (this.mode === 'skate') {
+      pose = this.grind ? 'grind' : this.grounded ? 'skate' : 'crouch';
+      k = this.grounded && this.pushT > 0.25 ? Math.min(1, this.pushT * 1.4) : 0;
+    } else if (!this.grounded) pose = 'air';
+    if (this.emote && this.speed < 0.6 && this.grounded && this.bailT <= 0) pose = this.emote;
+    this.human.animate(pose, dt, t, this.speed, this.steer, k);
+    this.human.root.position.y = this.mode === 'skate' && this.bailT <= 0 ? 0.09 : 0;
+
+    if (this.mode === 'skate') {
+      const T = this.trick, b = this.board;
+      const u = T ? Math.min(1, this.trickT) : 0, e = u * u * (3 - 2 * u);
+      b.rotation.set(T ? T.pitch * e * TAU : !this.grounded && this.vy > 1 ? -0.35 : 0, T ? T.yaw * e * TAU : 0, T ? T.roll * e * TAU : -this.steer * 0.2, 'YXZ');
+      b.position.y = T ? 0.05 + Math.sin(u * Math.PI) * 0.1 : this.bailT > 0 ? 0 : 0;
+      b.position.x = damp(b.position.x, this.bailT > 0.2 ? 0.9 : 0, 6, dt);
+      if (T) this.human.root.position.y += Math.sin(u * Math.PI) * 0.22;
+    } else if (this.mode === 'bike') for (const w of this.bike.wheels) w.rotation.x += (this.speed / 0.33) * dt;
+
+    if (this.mode === 'walk' && this.grounded && this.speed > 1) {
+      this.stepD += this.speed * dt;
+      if (this.stepD > (this.speed > 5 ? 2.1 : 1.4)) {
+        this.stepD = 0;
+        this.onSfx('step', this.speed > 5 ? 1.5 : 1);
+      }
+    }
+    void inp;
+  }
+}

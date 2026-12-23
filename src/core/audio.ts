@@ -1,0 +1,169 @@
+/** Every sound is synthesised, so there is nothing to download or license. */
+export class Sound {
+  private ac: AudioContext | null = null;
+  private master!: GainNode;
+  private fx!: GainNode;
+  private mus!: GainNode;
+  private noise!: AudioBuffer;
+  private roll!: { g: GainNode; f: BiquadFilterNode };
+  private eng!: { g: GainNode; a: OscillatorNode; b: OscillatorNode; f: BiquadFilterNode };
+  private amb!: GainNode;
+  private next = 0;
+  private step = 0;
+  music = true;
+  sfx = true;
+
+  unlock() {
+    if (this.ac) {
+      if (this.ac.state === 'suspended' && !document.hidden) void this.ac.resume();
+      return;
+    }
+    const AC = window.AudioContext ?? (window as never as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AC) return;
+    const ac = (this.ac = new AC());
+    const comp = ac.createDynamicsCompressor();
+    this.master = ac.createGain();
+    this.master.gain.value = 0.85;
+    this.master.connect(comp).connect(ac.destination);
+    this.fx = ac.createGain();
+    this.mus = ac.createGain();
+    this.fx.connect(this.master);
+    this.mus.connect(this.master);
+    this.noise = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate);
+    const d = this.noise.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+
+    const loop = (type: BiquadFilterType, freq: number, q = 1) => {
+      const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+      s.buffer = this.noise;
+      s.loop = true;
+      f.type = type;
+      f.frequency.value = freq;
+      f.Q.value = q;
+      g.gain.value = 0;
+      s.connect(f).connect(g).connect(this.fx);
+      s.start();
+      return { g, f };
+    };
+    this.roll = loop('bandpass', 700, 0.8);
+    this.amb = loop('lowpass', 260).g;
+    const a = ac.createOscillator(), b = ac.createOscillator(), f = ac.createBiquadFilter(), g = ac.createGain();
+    a.type = 'sawtooth';
+    b.type = 'square';
+    f.type = 'lowpass';
+    f.frequency.value = 900;
+    g.gain.value = 0;
+    a.connect(f);
+    b.connect(f);
+    f.connect(g).connect(this.fx);
+    a.start();
+    b.start();
+    this.eng = { g, a, b, f };
+    this.apply();
+    this.next = ac.currentTime + 0.2;
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) void ac.suspend();
+      else void ac.resume();
+    });
+  }
+  apply() {
+    if (!this.ac) return;
+    const t = this.ac.currentTime;
+    this.fx.gain.setTargetAtTime(this.sfx ? 1 : 0, t, 0.05);
+    this.mus.gain.setTargetAtTime(this.music ? 0.34 : 0, t, 0.1);
+  }
+
+  private tone(f0: number, f1: number, dur: number, vol: number, type: OscillatorType = 'sine', delay = 0, out: AudioNode = this.fx) {
+    const ac = this.ac!;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), g = ac.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(f0, t);
+    o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(out);
+    o.start(t);
+    o.stop(t + dur + 0.02);
+  }
+  private burst(freq: number, dur: number, vol: number, type: BiquadFilterType = 'bandpass', delay = 0, out: AudioNode = this.fx) {
+    const ac = this.ac!;
+    const t = ac.currentTime + delay, s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+    s.buffer = this.noise;
+    f.type = type;
+    f.frequency.value = freq;
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    s.connect(f).connect(g).connect(out);
+    s.start(t, Math.random() * 1.5, dur + 0.02);
+  }
+
+  play(n: 'step' | 'jump' | 'ollie' | 'land' | 'trick' | 'grind' | 'bail' | 'coin' | 'ui' | 'back' | 'buy' | 'deny' | 'eat' | 'shutter' | 'horn' | 'beep' | 'go' | 'win' | 'check' | 'bump' | 'boost' | 'bell' | 'train', k = 1) {
+    if (!this.ac || !this.sfx) return;
+    const v = 0.94 + Math.random() * 0.12;
+    switch (n) {
+      case 'step': return this.burst(900 * v, 0.05, 0.05 * k);
+      case 'jump': return this.tone(230 * v, 420, 0.13, 0.12, 'triangle');
+      case 'ollie': return this.burst(1500 * v, 0.07, 0.5), this.tone(160, 90, 0.08, 0.3, 'triangle');
+      case 'land': return this.burst(420 * v, 0.12, 0.45), this.tone(110, 60, 0.1, 0.3);
+      case 'trick': return this.burst(2600, 0.18, 0.13, 'highpass');
+      case 'grind': return this.burst(3200 * v, 0.1, 0.16);
+      case 'bail': return this.burst(300, 0.35, 0.6, 'lowpass'), this.tone(200, 60, 0.35, 0.25, 'sawtooth');
+      case 'coin': return this.tone(988 * v, 988, 0.07, 0.14, 'square'), this.tone(1319 * v, 1319, 0.2, 0.12, 'square', 0.07);
+      case 'ui': return this.tone(620, 780, 0.06, 0.1, 'triangle');
+      case 'back': return this.tone(560, 400, 0.07, 0.1, 'triangle');
+      case 'buy': return this.tone(700, 700, 0.08, 0.12, 'triangle'), this.tone(1050, 1050, 0.22, 0.12, 'triangle', 0.08);
+      case 'deny': return this.tone(190, 150, 0.18, 0.16, 'square');
+      case 'eat': for (let i = 0; i < 4; i++) this.burst(1200 + i * 150, 0.07, 0.2, 'bandpass', i * 0.16); return;
+      case 'shutter': return this.burst(3800, 0.04, 0.5, 'highpass'), this.burst(2400, 0.07, 0.4, 'highpass', 0.09);
+      case 'horn': return this.tone(440, 440, 0.24, 0.07, 'sawtooth'), this.tone(554, 554, 0.24, 0.06, 'sawtooth');
+      case 'beep': return this.tone(440, 440, 0.16, 0.2, 'square');
+      case 'go': return this.tone(880, 880, 0.5, 0.2, 'square');
+      case 'win': [523, 659, 784, 1047, 784, 1047].forEach((f, i) => this.tone(f, f, 0.24, 0.15, 'triangle', i * 0.12)); return;
+      case 'check': return this.tone(660, 660, 0.09, 0.14, 'triangle'), this.tone(990, 990, 0.18, 0.14, 'triangle', 0.08);
+      case 'bump': return this.burst(240, 0.16, 0.5, 'lowpass');
+      case 'boost': return this.burst(1400, 0.5, 0.25), this.tone(200, 700, 0.4, 0.12, 'sawtooth');
+      case 'bell': return this.tone(1900, 1880, 0.3, 0.1), this.tone(2500, 2480, 0.3, 0.07, 'sine', 0.05);
+      case 'train': return this.tone(659, 659, 0.35, 0.12, 'triangle'), this.tone(523, 523, 0.5, 0.12, 'triangle', 0.3);
+    }
+  }
+
+  /** Continuous sounds: skateboard wheels or tyres, kart engine, city hum. */
+  mix(roll: number, engine: number, rev: number, city: number) {
+    if (!this.ac) return;
+    const t = this.ac.currentTime;
+    this.roll.g.gain.setTargetAtTime(roll * 0.2, t, 0.05);
+    this.roll.f.frequency.setTargetAtTime(420 + roll * 900, t, 0.08);
+    this.eng.g.gain.setTargetAtTime(engine * 0.05, t, 0.05);
+    this.eng.a.frequency.setTargetAtTime(48 + rev * 120, t, 0.05);
+    this.eng.b.frequency.setTargetAtTime(24.3 + rev * 60, t, 0.05);
+    this.eng.f.frequency.setTargetAtTime(500 + rev * 1500, t, 0.05);
+    this.amb.gain.setTargetAtTime(city * 0.11, t, 0.5);
+    if (this.music) this.sequence();
+  }
+
+  /** Laid-back city groove: four chords, soft keys, bass and brushed drums. */
+  private sequence() {
+    const ac = this.ac!, S = 60 / 86 / 4;
+    if (this.next < ac.currentTime - 1) this.next = ac.currentTime + 0.05;
+    const CH = [[57, 60, 64, 67], [53, 57, 60, 64], [48, 55, 60, 64], [55, 59, 62, 65]];
+    const PEN = [69, 72, 74, 76, 79, 81];
+    const hz = (m: number) => 440 * 2 ** ((m - 69) / 12);
+    while (this.next < ac.currentTime + 0.15) {
+      const i = this.step % 16, bar = Math.floor(this.step / 16), c = CH[bar % 4], d = this.next - ac.currentTime + (i % 2 ? S * 0.16 : 0);
+      if (i === 0 || i === 7) for (const n of c) this.tone(hz(n), hz(n), i ? 0.5 : 1, 0.045, 'triangle', d, this.mus);
+      if (i === 0 || i === 6 || i === 10) this.tone(hz(c[0] - 24), hz(c[0] - 24), 0.32, 0.3, 'sine', d, this.mus);
+      if (i % 8 === 0) this.tone(120, 42, 0.16, 0.42, 'sine', d, this.mus);
+      if (i % 8 === 4) this.burst(1700, 0.13, 0.16, 'bandpass', d, this.mus);
+      if (i % 2 === 0) this.burst(7500, 0.035, 0.045, 'highpass', d, this.mus);
+      const h = Math.sin(this.step * 12.9898 + bar * 4.1) * 43758.5;
+      const r = h - Math.floor(h);
+      if (bar % 8 > 1 && r > 0.72) {
+        const n = PEN[Math.floor(r * 97) % PEN.length];
+        this.tone(hz(n), hz(n), 0.42, 0.055, 'sine', d, this.mus);
+      }
+      this.next += S;
+      this.step++;
+    }
+  }
+}

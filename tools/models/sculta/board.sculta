@@ -1,0 +1,12 @@
+def hw(x) = 0.102 * pow(max(0, 1 - pow(abs(x) / 0.44, 7)), 0.5)
+def zz(x) = 0.082 + pow(max(0, abs(x) - 0.27), 1.25) * 0.62
+_xs = [(-0.4395 + 0.879 * i / 26) for i in range(27)]
+def deck(o, t) = sheet([[(x, hw(x) * (j / 4 - 1) * t, zz(x) + o + 0.004 * pow(j / 4 - 1, 2)) for j in range(9)] for x in _xs], t=0.006)
+ply = deck(0, 1) | smooth(60) | mat("wood", color=(0.62,0.38,0.17), roughness=0.6)
+grip = deck(0.006, 0.985) | smooth(60) | mat("grip", color=(0.02,0.021,0.023), roughness=1)
+print = deck(-0.005, 0.97) | smooth(60) | mat("paint", color=(1,1,1), roughness=0.35)
+_band = deck(-0.0075, 0.94)
+stripe = [_band | intersect(box(0.13,0.4,0.6,at=(0,0,0.1))), _band | intersect(box(0.05,0.4,0.6,at=(0.13,0,0.1))), _band | intersect(box(0.05,0.4,0.6,at=(-0.13,0,0.1)))] | mat("alt", color=(1,1,1), roughness=0.35)
+trucks = [cyl(0.0075,0.2,segs=8,axis=y,at=[(0.2,0,0.033),(-0.2,0,0.033)]), box(0.035,0.11,0.022,at=[(0.2,0,0.04),(-0.2,0,0.04)]) | bevel(all,0.007), box(0.055,0.05,0.03,at=[(0.2,0,0.06),(-0.2,0,0.06)]) | bevel(all,0.008)] | smooth(40) | mat("rim", color=(0.6,0.63,0.66), roughness=0.3)
+_w = cyl(0.031,0.036,segs=20,axis=y) | bevel(outer_rim,0.008,segs=2)
+wheels = [_w | move(0.2,0.088,0.032), _w | move(0.2,-0.088,0.032), _w | move(-0.2,0.088,0.032), _w | move(-0.2,-0.088,0.032)] | smooth(40) | mat("wheel", color=(0.9,0.86,0.76), roughness=0.5)

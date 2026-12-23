@@ -1,0 +1,2 @@
+unit = box(0.34,0.86,0.58,at=(0,0,0.29)) | bevel(all,0.035,segs=2) | smooth(40) | mat("white", color=(0.78,0.79,0.77))
+fan = [cyl(0.21,0.03,segs=18,axis=x,at=(0.17,-0.12,0.29))] | mat("dark", color=(0.1,0.11,0.12))

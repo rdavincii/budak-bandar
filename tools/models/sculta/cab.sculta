@@ -1,0 +1,2 @@
+glass = box(0.12,2.1,1.25,at=(3.83,0,1.5)) | bevel(all,0.05,segs=2) | smooth(45) | mat("glass", color=(0.028,0.045,0.06), roughness=0.06)
+lamps = [box(0.07,0.4,0.16,at=[(3.84,0.82,0.5),(3.84,-0.82,0.5)]) | bevel(all,0.03,segs=2)] | smooth(45) | mat("lamp", color=(1,0.95,0.82), roughness=0.1)
