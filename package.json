@@ -17,6 +17,9 @@
     "three": "^0.188.0"
   },
   "devDependencies": {
+    "@fontsource/bangers": "^5.3.1",
+    "@fontsource/patrick-hand": "^5.3.1",
+    "@fontsource/permanent-marker": "^5.3.1",
     "@types/node": "^26.6.12",
     "@types/three": "^0.188.0",
     "typescript": "^7.1.2",

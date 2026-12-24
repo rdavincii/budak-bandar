@@ -241,3 +241,5 @@ export function people(log) {
   return out;
 }
 void noise;
+/** Shared with the other sculpting scripts. */
+export { armSkin, BODY, D, hand, kurung, LEGS, legSkin, LOWS, on, pants, shirt, skirt };

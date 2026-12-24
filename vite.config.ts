@@ -9,8 +9,8 @@ const models = ['people', 'solids'].map((n) => `models/${n}.bin?v=${createHash('
 export default defineConfig({
   base: './',
   define: { __MODELS__: JSON.stringify(models) },
-  plugins: [{ name: 'preload-models', transformIndexHtml: () => models.map((m) => ({ tag: 'link', attrs: { rel: 'preload', as: 'fetch', crossorigin: '', href: `./${m}` }, injectTo: 'head' as const })) }],
+  plugins: [{ name: 'preload-models', transformIndexHtml: (_, c) => c.path.includes('maghrib') ? [] : models.map((m) => ({ tag: 'link', attrs: { rel: 'preload', as: 'fetch', crossorigin: '', href: `./${m}` }, injectTo: 'head' as const })) }],
   server: { host: true, port: 5173 },
   preview: { host: true, port: 4173 },
-  build: { target: 'es2022', chunkSizeWarningLimit: 1200 },
+  build: { target: 'es2022', chunkSizeWarningLimit: 1200, rollupOptions: { input: ['index.html', 'maghrib.html'] } },
 });
