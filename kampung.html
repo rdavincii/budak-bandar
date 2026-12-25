@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ms">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <title>Budak Bandar: Petang di Kampung Baru</title>
+    <meta name="description" content="Main bola, memancing, minum kopi dan balik sebelum maghrib, bersama kawan-kawan di Kampung Baru." />
+    <meta name="theme-color" content="#1d2b26" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <script type="module" crossorigin src="./assets/kampung-Cnl8NCc-.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/three.module-X6ckiql3.js">
+    <link rel="stylesheet" crossorigin href="./assets/kampung-3NJvr215.css">
+  </head>
+  <body>
+    <canvas id="view" aria-label="Petang di Kampung Baru"></canvas>
+    <div id="ui"></div>
+    <script>
+      // If the game cannot open on a phone, say why instead of loading for ever
+      (function () {
+        var told = false;
+        function tell(why) {
+          if (told || document.querySelector('#muat.siap')) return;
+          told = true;
+          var d = document.createElement('div');
+          d.id = 'gagal';
+          d.setAttribute('role', 'alert');
+          d.style.cssText = 'position:fixed;inset:0;z-index:99;display:grid;place-content:center;gap:14px;padding:24px;background:#1d2b26;color:#f8f2e2;font:16px/1.5 system-ui,sans-serif;text-align:center;overflow-wrap:anywhere';
+          ['Maaf, permainan ini tak dapat dibuka di sini.', 'Ambil gambar skrin ini dan hantar kepada pembuat permainan.', why, navigator.userAgent].forEach(function (t, i) {
+            var p = document.createElement('p');
+            p.textContent = t;
+            p.style.cssText = 'margin:0 auto;max-width:60ch;' + (i === 0 ? 'font-size:20px;font-weight:700' : i > 1 ? 'font-size:12px;opacity:.75;user-select:text;-webkit-user-select:text' : '');
+            d.appendChild(p);
+          });
+          document.body.appendChild(d);
+        }
+        addEventListener('error', function (e) {
+          var t = e.target;
+          if (t && t !== window && t.tagName) { if (t.tagName === 'SCRIPT') tell('Fail tidak sampai: ' + String(t.src).split('/').pop()); return; }
+          tell(String((e.error && (e.error.stack || e.error.message)) || e.message).slice(0, 400));
+        }, true);
+        addEventListener('unhandledrejection', function (e) { tell(String((e.reason && (e.reason.stack || e.reason.message)) || e.reason).slice(0, 400)); });
+        document.querySelector('#view').addEventListener('webglcontextlost', function () { tell('Kad grafik kehabisan ingatan (webglcontextlost)'); });
+      })();
+    </script>
+  </body>
+</html>
